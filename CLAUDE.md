@@ -100,9 +100,9 @@ These are load-bearing. Violating one is a bug even if tests pass.
 
 ## Phases
 
-Work one phase per branch, one PR. Do not start a phase until the previous one's acceptance criteria demonstrably pass. Full detail in `docs/ROADMAP.md`.
+Solo project: commit straight to `main`, no branches or PRs. Commit and push once a phase's acceptance criteria demonstrably pass, and do not start the next phase before then. Full detail in `docs/ROADMAP.md`.
 
-- [ ] **0 — Foundations.** Monorepo, compose stack, tunnel with both hostnames, CI, health endpoint.
+- [x] **0 — Foundations.** Monorepo, compose stack, tunnel with both hostnames, CI, health endpoint.
 - [ ] **1 — Authentication.** Argon2id, sessions, CSRF, rate limiting, `requireAuth` / `requireRole`.
 - [ ] **2 — Accounts.** super-admin CLI → admin invites → member claim. Change/reset password paths.
 - [ ] **3 — Messaging MVP.** Channels, messages, realtime fan-out, reconnect-and-backfill. *Load-bearing.*
@@ -118,7 +118,7 @@ Work one phase per branch, one PR. Do not start a phase until the previous one's
 
 ## Definition of done
 
-A phase is done when all of the following hold. State them explicitly in the PR description:
+A phase is done when all of the following hold. State them explicitly in the commit message:
 
 1. Acceptance criteria in `docs/ROADMAP.md` for that phase pass.
 2. `pnpm lint && pnpm test && pnpm e2e` are green.

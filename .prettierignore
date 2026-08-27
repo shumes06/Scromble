@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+dist/
+playwright-report/
+test-results/
+apps/api/src/db/migrations/
+CLAUDE.md
+docs/
+README.md

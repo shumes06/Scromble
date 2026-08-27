@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+.env
+.env.*
+!.env.example
+
+# Cloudflare Tunnel credentials — never commit these.
+infra/cloudflared/*.json
+
+playwright-report/
+test-results/
+.DS_Store

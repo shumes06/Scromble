@@ -84,11 +84,20 @@ Rules to hold to: messages are soft-deleted; `last_read_message_id` on the membe
 
 ## 4. Phases
 
-Each phase is one branch, one PR, and ends shippable. Do not start a phase until the prior phase's acceptance criteria pass.
+Each phase is one commit on `main` and ends shippable. Do not start a phase until the prior phase's acceptance criteria pass.
 
 ### Phase 0 — Foundations
 Monorepo, Docker Compose (`api`, `web`, `postgres`, `cloudflared`), file volume, migrations, `CLAUDE.md` with conventions, Vitest + Playwright wired into CI, health endpoint, error/logging middleware, `CF-Connecting-IP` trust config. Define both tunnel ingress hostnames now even though `pages.` serves nothing until Phase 7.
 **Done when:** `docker compose up` brings the stack up and `chat.example.com` serves the health endpoint through the tunnel; `pnpm test` and `pnpm e2e` pass on an empty suite.
+
+> **Deviation (Phase 0).** Everything up to and including the tunnel's origin was verified:
+> `docker compose up` serves `/health` through nginx on the `chat.` ingress target, the
+> `pages.` ingress target 404s, `CF-Connecting-IP` survives the proxy into the API, and
+> `cloudflared tunnel ingress validate` accepts the config and routes both hostnames
+> correctly. The Cloudflare hop itself was **not** exercised — it needs a real account and
+> DNS. Run `E2E_BASE_URL=https://chat.<domain> E2E_PAGES_BASE_URL=https://pages.<domain>
+> pnpm e2e` once the tunnel is provisioned to close this out. Phase 3 requires it anyway:
+> reconnect behaviour cannot be tested on localhost.
 
 ### Phase 1 — Authentication
 Argon2id password hashing, session cookies (HttpOnly, Secure, SameSite=Lax), CSRF tokens, login rate limiting keyed on `CF-Connecting-IP`, `requireAuth` and `requireRole` middleware, `req.user`.

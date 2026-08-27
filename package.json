@@ -1,0 +1,39 @@
+{
+  "name": "scromble",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.15.1",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "build": "pnpm -r build",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "lint": "eslint . && tsc --noEmit -p tsconfig.json && pnpm -r typecheck",
+    "format": "prettier --write .",
+    "db:migrate": "pnpm --filter @scromble/api db:migrate",
+    "db:generate": "pnpm --filter @scromble/api db:generate",
+    "db:seed": "pnpm --filter @scromble/api db:seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.34.0",
+    "@playwright/test": "^1.55.0",
+    "@scromble/shared": "workspace:*",
+    "@types/node": "^20.19.11",
+    "eslint": "^9.34.0",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.41.0",
+    "vitest": "^3.2.4"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@tailwindcss/oxide",
+      "esbuild"
+    ]
+  }
+}

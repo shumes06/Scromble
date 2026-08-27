@@ -1,0 +1,24 @@
+# Two hostnames, one tunnel. `pages.` serves 404s until Phase 7, but it is defined now:
+# the DNS route and the origin boundary have to exist before member HTML depends on them.
+#
+# cloudflared does not expand environment variables in this file. Edit the three values
+# marked EDIT once, on the host, then:
+#   cloudflared tunnel create scromble
+#   cloudflared tunnel route dns scromble chat.example.com
+#   cloudflared tunnel route dns scromble pages.example.com
+# and drop the credentials JSON it writes at infra/cloudflared/credentials.json.
+
+tunnel: scromble # EDIT: tunnel name or UUID
+credentials-file: /etc/cloudflared/credentials.json
+
+ingress:
+  # The app: nginx serves the SPA and proxies /health, /api and /socket.io to the API.
+  - hostname: chat.example.com # EDIT
+    service: http://web:8080
+
+  # User pages (Phase 7). A separate origin on purpose — session cookies are scoped to
+  # the `chat.` host, so untrusted member HTML served here can never read them.
+  - hostname: pages.example.com # EDIT
+    service: http://api:3001
+
+  - service: http_status:404
