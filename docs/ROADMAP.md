@@ -1,0 +1,192 @@
+# Scromble — Roadmap
+
+A self-hosted, Slack-equivalent chat app for a social group.
+
+**Audience:** Claude Code, working phase by phase.
+**Deployment:** a Docker application on a single host, reached over a Cloudflare Tunnel (`cloudflared`). No inbound ports are opened.
+**Scale:** one workspace, ~50 members. This is small enough to delete infrastructure, not just features — see §2.
+
+---
+
+## 1. Scope
+
+### In scope (Slack feature parity, simplified)
+
+| Area | Included |
+|---|---|
+| Channels | public, private, join/leave, topic + description, archive, rename |
+| Messages | send, edit, delete, markdown-ish formatting, code blocks, links w/ unfurls |
+| Threads | replies, reply count, "also send to channel" |
+| Reactions | custom + standard emoji, reactor list |
+| DMs | 1:1 and group DMs |
+| Files | upload, inline image/video preview, per-message attachment |
+| Presence | online/away/offline, custom status, typing indicators |
+| Notifications | mentions (`@user`, `@channel`, `@here`), unread badges, per-channel mute, browser push |
+| Search | messages, files, people, with channel/author/date filters |
+| Personalisation | pins, bookmarks, saved items, drafts, dark mode |
+| Admin | member management, channel moderation, retention |
+| **Custom pages** | **per-member HTML profile page (see Phase 7)** |
+
+### Out of scope (say no early)
+
+Multiple workspaces · Slack Connect · SSO/SCIM · enterprise compliance export · Workflow Builder · paid billing · app directory. **Huddles/voice** are deferred to Phase 9 as optional — WebRTC is a project in itself and shouldn't block parity on text.
+
+---
+
+## 2. Stack
+
+Chosen for the amount of Claude Code can reliably produce and test, not for novelty.
+
+- **Monorepo:** pnpm workspaces — `apps/web`, `apps/api`, `packages/shared` (Zod schemas + types shared across the wire).
+- **API:** Node + TypeScript, Fastify, WebSockets via Socket.IO (rooms map cleanly onto channels).
+- **DB:** Postgres. Drizzle or Prisma — pick one in Phase 0 and never mix. Full-text search via `tsvector` (Phase 6); do not add Elasticsearch unless search actually becomes slow.
+- **Cache/pubsub:** **none.** At ~50 members a single API process holds every socket, so presence, typing, and fan-out live in memory. Put them behind a `PresenceStore` / `EventBus` interface so Redis can be dropped in later without touching call sites.
+- **Files:** local Docker volume, served by the API behind signed, expiring URLs. Keep it behind a `Storage` interface; S3/R2 becomes a config change if the volume ever gets tight.
+- **Web:** React + Vite, TanStack Query, Zustand for socket-derived state, Tailwind.
+- **Deploy:** Docker Compose — `api`, `web`, `postgres`, `cloudflared`. TLS and the public hostname are Cloudflare's job; nothing binds to a public port.
+
+### Cloudflare Tunnel constraints (these shape real decisions)
+
+- **Two hostnames, one tunnel.** `chat.example.com` → app, `pages.example.com` → user pages (Phase 7). Both are `ingress` rules in `cloudflared`'s config plus two DNS routes. Getting this right in Phase 0 saves rework in Phase 7.
+- **WebSockets survive the tunnel, idle connections don't.** Send application-level heartbeats (~30s) and treat disconnect-and-backfill as the normal case, not the exception. This makes Phase 3's reconnect logic mandatory rather than nice-to-have.
+- **Upload body cap.** Cloudflare's proxy limits request body size (100MB on free plans — verify against current limits). Cap uploads below it, or chunk. Note that pre-signed direct-to-storage uploads do *not* escape this, since storage is behind the same tunnel.
+- **Client IPs arrive in `CF-Connecting-IP`.** Rate limiting and the audit log must read that header, not the socket peer address, or every request looks like it came from `cloudflared`.
+- **Optionally** put Cloudflare Access in front as a second gate. Not assumed here — the app owns authentication.
+
+---
+
+## 3. Data model (core tables)
+
+```
+users            id, handle, display_name, avatar_url,
+                 role(super_admin|admin|member), password_hash, must_change_pw,
+                 status_text, status_emoji, timezone, created_at, deactivated_at
+invites          token_hash, created_by, role_granted, expires_at,
+                 consumed_at, consumed_by
+reset_tokens     token_hash, user_id, issued_by, expires_at, consumed_at
+channels         id, slug, name, topic, description, kind(public|private|dm|group_dm),
+                 created_by, archived_at
+channel_members  channel_id, user_id, role, joined_at, last_read_message_id,
+                 notification_pref, muted_at
+messages         id, channel_id, author_id, body, parent_id, edited_at,
+                 deleted_at, created_at
+attachments      id, message_id, storage_key, mime, size, width, height
+reactions        message_id, user_id, emoji
+emoji            name, storage_key, created_by            -- custom emoji
+mentions         message_id, user_id, kind(user|channel|here)
+pins / bookmarks / saved_items
+user_pages       user_id, html, updated_at, published     -- Phase 7
+```
+
+Rules to hold to: messages are soft-deleted; `last_read_message_id` on the membership row is the single source of unread state; DMs are channels with `kind='dm'` so one message pipeline serves everything.
+
+---
+
+## 4. Phases
+
+Each phase is one branch, one PR, and ends shippable. Do not start a phase until the prior phase's acceptance criteria pass.
+
+### Phase 0 — Foundations
+Monorepo, Docker Compose (`api`, `web`, `postgres`, `cloudflared`), file volume, migrations, `CLAUDE.md` with conventions, Vitest + Playwright wired into CI, health endpoint, error/logging middleware, `CF-Connecting-IP` trust config. Define both tunnel ingress hostnames now even though `pages.` serves nothing until Phase 7.
+**Done when:** `docker compose up` brings the stack up and `chat.example.com` serves the health endpoint through the tunnel; `pnpm test` and `pnpm e2e` pass on an empty suite.
+
+### Phase 1 — Authentication
+Argon2id password hashing, session cookies (HttpOnly, Secure, SameSite=Lax), CSRF tokens, login rate limiting keyed on `CF-Connecting-IP`, `requireAuth` and `requireRole` middleware, `req.user`.
+**Done when:** a user created by the Phase 2 CLI can log in, hit a role-gated route, and log out; ten bad passwords trip the limiter.
+
+### Phase 2 — Accounts: three tiers, no open signup
+
+The chain of trust is **super-admin → admin → member**, and nothing enters the system from outside it.
+
+**Super-admin (physical host access).** Not a web role — a CLI run against the container:
+```
+docker compose exec api pnpm admin:seed --handle=<h> --role=admin
+docker compose exec api pnpm admin:reset --handle=<h>     # prints one-time reset URL
+docker compose exec api pnpm admin:promote|demote|deactivate --handle=<h>
+```
+This is the bootstrap path (it creates the first admin when the DB is empty) and the permanent break-glass path. `admin:seed` prints a one-time claim URL rather than accepting a password on the command line — passwords don't belong in shell history. The super-admin role exists in the DB only so its actions are attributable in the audit log; it is never grantable through the web UI, and a session for it should not be able to log in over the web at all.
+
+**Admin (web).** Generates single-use invite links for **members only** (random 32-byte token, stored hashed, default 7-day expiry, revocable). Can deactivate members. Can reset a **member's** password — never another admin's, never the super-admin's. Cannot create or promote admins. That last boundary is what keeps the invite tree rooted in physical access to the machine: an admin can restore a member's access, but cannot manufacture a peer.
+
+**Member.** Claims an invite: handle + display name + password. No email address, no verification, no self-service signup. Nothing at `/signup` without a valid token — the route should 404, not render a form.
+
+**Passwords.** Three paths, and only three:
+- **Change (self-service, authenticated).** A logged-in member changes their own password by supplying the current one. Re-authentication is required even though they hold a valid session — it's what stops a borrowed unlocked laptop from becoming a permanent account takeover. On success, invalidate every *other* session for that user and keep the current one.
+- **Reset by admin (web).** An admin issues a one-time reset URL for a member and hands it over through whatever channel the group already uses. Same token rules as below. Admins may not target admins or the super-admin — the API must check the *target's* role, not just the caller's.
+- **Reset by super-admin (CLI).** `admin:reset --handle=<h>` works on anyone, including admins. This is the break-glass path and the only way an admin's own password gets recovered.
+
+Reset tokens in both cases are single-use, short-lived (1 hour is plenty when delivery is face-to-face or over a side channel), and consuming one invalidates all of that user's sessions and sets `must_change_pw`, so the member immediately picks a password the issuer never saw.
+
+**What admin reset costs you, stated plainly.** Whoever generates a reset link can also *use* it — an admin can take over any member account. There's no cryptographic fix for that; the mitigations are procedural: every reset writes an audit entry naming issuer, target, and time; the target sees a persistent in-app notice that their password was reset by *name*; and the admin tier stays small. For a 50-person social group where admins are already trusted friends, this is a fine trade for not having someone locked out while the person with the physical machine is on holiday.
+
+There is deliberately **no** `/forgot-password` route and no email in the system at all. Recovery always runs through a human who can recognise the person asking — which is exactly the property a small social group has and a public service doesn't. That removes the entire automated account-recovery attack surface, which is where hosted chat apps usually get broken into.
+
+**Deactivation, never deletion.** `deactivated_at` blocks login and hides the user from pickers; messages, files, and pages stay. Hard deletion would tear holes in channel history.
+
+**Done when:** a fresh database has no accounts and no way to create one except the CLI; the seeded admin invites a member who claims the link; a reused or expired invite is rejected; a member changes their own password with the current one and is rejected without it; an admin resets a member's password, the member is logged out everywhere and forced to choose a new one, and the audit log names the admin; an admin attempting to reset *another admin* is refused; a deactivated member cannot log in but their past messages still render with their name.
+
+### Phase 3 — Messaging MVP *(the load-bearing phase)*
+Channel CRUD, join/leave, message send/edit/delete, in-process WebSocket fan-out behind the `EventBus` interface, heartbeats, optimistic send with client-generated idempotency key, cursor pagination on scrollback, reconnect-and-backfill.
+**Done when:** two browsers in the same channel see each other's messages in under a second; a client whose socket is dropped mid-conversation reconnects with no gaps and no duplicates. Test this against the tunnel, not just localhost — localhost never drops idle sockets.
+
+### Phase 4 — Rich messages
+Threads, reactions, custom emoji upload, file attachments (signed URLs, size cap set below the Cloudflare body limit) with image/video preview, markdown rendering (bold/italic/strike/code/blockquote/lists/links), link unfurling with an SSRF-safe fetcher.
+**Done when:** a threaded reply with an image attachment and three reactions renders correctly for a second user in real time.
+
+### Phase 5 — DMs, presence, notifications
+1:1 and group DMs, in-memory presence and typing with TTL, unread counts and mention badges, `@user`/`@channel`/`@here` parsing and highlighting, per-channel mute, Web Push, custom status.
+**Done when:** an `@mention` in a muted channel still produces a badge and a push; a killed tab goes offline within the TTL window.
+
+### Phase 6 — Search & personalisation
+Postgres FTS across messages and file names, filters (`in:`, `from:`, `before:`, `after:`), pins, bookmarks, saved items, per-channel drafts.
+**Done when:** search over ~100k seeded messages returns in under 300ms with filters applied.
+
+### Phase 7 — Custom HTML member pages
+Each member authors an HTML page at `/@handle`, editable in-app with a live preview and a publish toggle.
+
+**Security is the whole phase — treat it as untrusted third-party code.**
+- Serve published pages from the **second tunnel hostname** (`pages.example.com`, ingress rule from Phase 0), never from the app origin. Session cookies are scoped to `chat.` and must not be set on the apex domain, or the separate origin buys nothing.
+- Embed via `<iframe sandbox="allow-scripts allow-popups">` — **`allow-same-origin` is omitted deliberately**; combining it with `allow-scripts` defeats the sandbox entirely.
+- CSP on the page origin: no framing by third parties, images/media restricted to the app's own storage, no `form-action`.
+- Size cap (~256KB), rate-limited saves, strip `<base>`, and store raw HTML — sanitise on render, not on save, so the author's source is never silently mangled.
+- Pages are unauthenticated-visible only if the workspace is public; default to members-only.
+
+**Done when:** a page containing `<script>` that attempts `parent.document` or a cookie read is provably unable to reach the parent frame or any session cookie, verified by an e2e test.
+
+### Phase 8 — Admin & moderation
+Member directory, invite management (list, revoke, see who claimed what), channel archive/delete, message retention policy, workspace-wide announcement, admin takedown of a user page, and an audit log covering every account action — CLI actions included, attributed to `super_admin`.
+**Done when:** an admin can archive a channel and set a 90-day retention that a scheduled job actually enforces; a CLI-issued reset appears in the web audit log.
+
+### Phase 8.5 — Backup and restore
+One command that dumps Postgres plus the file volume, and one that restores them into a clean stack. On a self-hosted box with no managed database, an untested restore is the single most likely way to lose the group's history.
+**Done when:** a restore into an empty stack reproduces messages, files, and user pages.
+
+### Phase 9 — Polish and optional extras
+Mobile-responsive layout and PWA install, keyboard shortcuts (`Cmd-K` quick switcher especially), incoming webhooks, slash commands, scheduled messages, i18n scaffolding. **Optional:** huddles via WebRTC — only after everything above is stable.
+
+---
+
+## 5. Working agreement for Claude Code
+
+- Vertical slices: migration → API route → socket event → client hook → UI → test, in that order, per feature.
+- Types flow from `packages/shared`; the client never redeclares a server type.
+- Every WebSocket event needs a matching REST route for cold load. The socket is an accelerator, not the only path to data.
+- Every phase adds e2e tests before the phase is called done.
+- Seed data grows with the project — by Phase 6 the seed script should produce enough volume to make performance regressions visible.
+
+---
+
+## 6. Risks
+
+| Risk | Mitigation |
+|---|---|
+| User-authored HTML → XSS/session theft | Separate origin + sandbox without `allow-same-origin` (Phase 7) |
+| Realtime state drift after reconnect | Idempotency keys + backfill-by-cursor, tested in Phase 3 |
+| Unread counts diverging from reality | Single source of truth (`last_read_message_id`), never a separate counter |
+| Scope creep into enterprise features | The out-of-scope list above is a contract |
+| Link unfurler used for SSRF | Blocklist private ranges, follow no redirects to internal IPs, timeout + size cap. Note the unfurler runs *inside* your LAN — it can reach the host's other services |
+| Lost super-admin access → locked-out workspace | Physical host access is itself the recovery path; document the CLI commands in `README`, and confirm at least two people can reach the machine |
+| Super-admin unavailable → member locked out | Solved by admin-issued resets; the CLI remains the only recovery path for a locked-out *admin*, so keep at least two people able to reach the host |
+| Admin resets a member's password to read their DMs | Unavoidable by design; audit-logged, and the target is shown who reset them. Keep the admin tier small |
+| Tunnel idle-timeout mistaken for a working app | Exercise reconnect through `cloudflared` in Phase 3 e2e, never only on localhost |
+| Sessions leaking to the user-page origin | Cookies scoped to the `chat.` host only; asserted in the Phase 7 e2e test |
