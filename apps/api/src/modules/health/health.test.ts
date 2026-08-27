@@ -1,14 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { healthResponseSchema } from '@scromble/shared'
 import { buildApp } from '../../app.js'
-import { loadEnv } from '../../lib/env.js'
+import { testEnv } from '../../testing.js'
 
-const env = loadEnv({
-  NODE_ENV: 'test',
-  LOG_LEVEL: 'silent',
-  APP_VERSION: '1.2.3',
-  DATABASE_URL: 'postgres://scromble:scromble@localhost:5432/scromble_test',
-})
+const env = testEnv({ APP_VERSION: '1.2.3' })
 
 describe('GET /health', () => {
   it('returns a payload matching the shared schema', async () => {

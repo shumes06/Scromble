@@ -1,17 +1,16 @@
-import { useQuery } from '@tanstack/react-query'
-import { fetchHealth } from './lib/api.js'
+import { LoginForm } from './features/auth/LoginForm.js'
+import { SignedIn } from './features/auth/SignedIn.js'
+import { useSession } from './features/auth/useSession.js'
 
 export function App() {
-  const health = useQuery({ queryKey: ['health'], queryFn: fetchHealth })
+  const session = useSession()
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 p-8">
+    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-8">
       <h1 className="text-2xl font-semibold">Scromble</h1>
-      <p data-testid="api-status" className="text-sm text-neutral-600">
-        {health.isPending && 'Checking the API…'}
-        {health.isError && 'API unreachable'}
-        {health.data && `API ok · v${health.data.version}`}
-      </p>
+
+      {session.isPending && <p className="text-sm text-neutral-600">Loading…</p>}
+      {session.isSuccess && (session.data ? <SignedIn user={session.data} /> : <LoginForm />)}
     </main>
   )
 }

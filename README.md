@@ -5,7 +5,7 @@ Docker host, reached over a Cloudflare Tunnel.
 
 Conventions live in [CLAUDE.md](./CLAUDE.md); the plan lives in [docs/ROADMAP.md](./docs/ROADMAP.md).
 
-Phase 0 is complete; Phase 1 (authentication) is next.
+Phases 0 and 1 are complete; Phase 2 (accounts) is next.
 
 ## Local development
 
@@ -18,8 +18,12 @@ docker run -d --name scromble-pg -p 5432:5432 \
   postgres:16-alpine
 export DATABASE_URL=postgres://scromble:scromble@localhost:5432/scromble
 pnpm db:migrate
+pnpm db:seed        # dev-admin / dev-admin-pw, dev-member / dev-member-pw
 pnpm dev            # api on :3000, pages origin on :3001, web on :5173
 ```
+
+`pnpm db:seed` refuses to run with `NODE_ENV=production`. Real accounts only ever come
+from the Phase 2 CLI and admin invites.
 
 | Command | Does |
 |---|---|

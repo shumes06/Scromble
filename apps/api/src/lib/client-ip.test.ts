@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { buildApp } from '../app.js'
-import { loadEnv } from './env.js'
+import { testEnv } from '../testing.js'
 
-const env = loadEnv({
-  NODE_ENV: 'test',
-  LOG_LEVEL: 'silent',
-  DATABASE_URL: 'postgres://scromble:scromble@localhost:5432/scromble_test',
-})
+const env = testEnv()
 
 describe('client ip', () => {
   it('prefers CF-Connecting-IP over the socket address', async () => {

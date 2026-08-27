@@ -103,7 +103,7 @@ These are load-bearing. Violating one is a bug even if tests pass.
 Solo project: commit straight to `main`, no branches or PRs. Commit and push once a phase's acceptance criteria demonstrably pass, and do not start the next phase before then. Full detail in `docs/ROADMAP.md`.
 
 - [x] **0 — Foundations.** Monorepo, compose stack, tunnel with both hostnames, CI, health endpoint.
-- [ ] **1 — Authentication.** Argon2id, sessions, CSRF, rate limiting, `requireAuth` / `requireRole`.
+- [x] **1 — Authentication.** Argon2id, sessions, CSRF, rate limiting, `requireAuth` / `requireRole`.
 - [ ] **2 — Accounts.** super-admin CLI → admin invites → member claim. Change/reset password paths.
 - [ ] **3 — Messaging MVP.** Channels, messages, realtime fan-out, reconnect-and-backfill. *Load-bearing.*
 - [ ] **4 — Rich messages.** Threads, reactions, custom emoji, attachments, markdown, unfurls.

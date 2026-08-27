@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { buildApp, buildPagesApp } from './app.js'
 import { AppError } from './lib/errors.js'
-import { loadEnv } from './lib/env.js'
+import { testEnv } from './testing.js'
 
-const env = loadEnv({
-  NODE_ENV: 'test',
-  LOG_LEVEL: 'silent',
-  DATABASE_URL: 'postgres://scromble:scromble@localhost:5432/scromble_test',
-})
+const env = testEnv()
 
 describe('error handler', () => {
   it('renders an AppError with its status and code', async () => {

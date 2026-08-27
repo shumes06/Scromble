@@ -13,7 +13,9 @@ test('the app loads and reaches the API', async ({ page }) => {
   await page.goto('/')
 
   await expect(page.getByRole('heading', { name: 'Scromble' })).toBeVisible()
-  await expect(page.getByTestId('api-status')).toContainText('API ok')
+  // Rendering the sign-in form at all means the app asked the API who it is and was
+  // told nobody.
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
 })
 
 test('an unknown API path returns a JSON 404, not an HTML page', async ({ request }) => {

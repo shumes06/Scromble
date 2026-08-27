@@ -1,4 +1,5 @@
 import type { FastifyError, FastifyInstance } from 'fastify'
+import type { ApiErrorBody } from '@scromble/shared'
 
 export class AppError extends Error {
   constructor(
@@ -13,9 +14,7 @@ export class AppError extends Error {
 
 export const notFound = (message = 'Not found') => new AppError(404, 'not_found', message)
 
-type ErrorBody = { error: { code: string; message: string } }
-
-const body = (code: string, message: string): ErrorBody => ({ error: { code, message } })
+const body = (code: string, message: string): ApiErrorBody => ({ error: { code, message } })
 
 export function registerErrorHandler(app: FastifyInstance): void {
   app.setNotFoundHandler((req, reply) => {

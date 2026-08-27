@@ -103,6 +103,19 @@ Monorepo, Docker Compose (`api`, `web`, `postgres`, `cloudflared`), file volume,
 Argon2id password hashing, session cookies (HttpOnly, Secure, SameSite=Lax), CSRF tokens, login rate limiting keyed on `CF-Connecting-IP`, `requireAuth` and `requireRole` middleware, `req.user`.
 **Done when:** a user created by the Phase 2 CLI can log in, hit a role-gated route, and log out; ten bad passwords trip the limiter.
 
+> **Notes (Phase 1).** Four things the phase needed that this section did not name:
+> a `sessions` table (server-side sessions, because Phase 2 has to revoke every session
+> a user holds the moment a reset token is consumed — you cannot revoke a stateless
+> token); `GET /api/admin/ping`, a placeholder so the role gate is exercised end to end,
+> which Phase 8 replaces with the real admin surface; `pnpm db:seed` now creating
+> `dev-admin` and `dev-member` for e2e, refusing to run when `NODE_ENV=production`; and
+> a minimal sign-in screen, so a Playwright test covers the phase's user path.
+>
+> The super-admin is refused a web session outright, as this section requires. Login is
+> exempt from the CSRF check because it carries no session yet — SameSite=Lax covers the
+> residual, and the token is really there for the `pages.` origin from Phase 7, which is
+> same-site with `chat.` and so is not separated by SameSite at all.
+
 ### Phase 2 — Accounts: three tiers, no open signup
 
 The chain of trust is **super-admin → admin → member**, and nothing enters the system from outside it.
