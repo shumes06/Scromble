@@ -24,6 +24,14 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/api/package.json apps/api/
 COPY packages/shared/package.json packages/shared/
 RUN pnpm install --frozen-lockfile --prod --filter @scromble/api...
+
+# Bake the pnpm binary into the image. `corepack enable` only installs a lazy shim, so
+# `docker compose exec api pnpm admin:seed` would otherwise reach for the npm registry on
+# first use — and that is the break-glass command, run on a box that may have no outbound
+# network. COREPACK_HOME has to be a shared path rather than a home directory, because
+# the build runs as root and the container runs as `node`.
+ENV COREPACK_HOME=/opt/corepack
+RUN corepack install && chmod -R a+rX /opt/corepack
 COPY --from=build /app/apps/api/dist apps/api/dist
 WORKDIR /app/apps/api
 USER node

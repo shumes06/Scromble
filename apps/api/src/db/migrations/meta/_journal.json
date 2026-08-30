@@ -15,6 +15,13 @@
       "when": 1787845269010,
       "tag": "0001_users_and_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1787851056836,
+      "tag": "0002_invites_resets_audit",
+      "breakpoints": true
     }
   ]
 }

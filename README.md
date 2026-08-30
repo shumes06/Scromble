@@ -5,7 +5,7 @@ Docker host, reached over a Cloudflare Tunnel.
 
 Conventions live in [CLAUDE.md](./CLAUDE.md); the plan lives in [docs/ROADMAP.md](./docs/ROADMAP.md).
 
-Phases 0 and 1 are complete; Phase 2 (accounts) is next.
+Phases 0-2 are complete; Phase 3 (messaging) is next.
 
 ## Local development
 
@@ -33,6 +33,49 @@ from the Phase 2 CLI and admin invites.
 | `pnpm lint` | ESLint + `tsc --noEmit` everywhere |
 | `pnpm db:migrate` | apply migrations |
 | `pnpm db:seed` | dev fixture data |
+
+## Accounts
+
+Nothing enters the system from outside the chain **super-admin → admin → member**. There
+is no signup, no email, and no forgot-password route: recovery always runs through a
+human who can recognise the person asking.
+
+### The super-admin CLI
+
+Run on the host that holds the database. It is both the bootstrap path and the permanent
+break-glass path — the only way an admin is created, and the only way a locked-out
+admin's password is recovered.
+
+```bash
+docker compose exec api pnpm admin:seed --handle=<h> --role=admin   # first admin
+docker compose exec api pnpm admin:reset --handle=<h>               # works on anyone
+docker compose exec api pnpm admin:promote --handle=<h>
+docker compose exec api pnpm admin:demote --handle=<h>
+docker compose exec api pnpm admin:deactivate --handle=<h>
+```
+
+`seed` and `reset` print a one-time link instead of taking a password — hand it over face
+to face or on whatever channel the group already uses. Passwords are never arguments;
+they would sit in the shell history of a machine several people can reach.
+
+Set `APP_BASE_URL` before using these, or the printed links point at the wrong host.
+
+### What an admin can do
+
+Invite members (single-use link, 7-day expiry, revocable), reset a **member's** password,
+and deactivate a member. Not another admin, and not the super-admin — the API checks the
+target's role, not just the caller's. There is no web route that creates or promotes an
+admin, which is what keeps the invite tree rooted in physical access to the machine.
+
+Whoever issues a reset link can also use it. That is unavoidable and deliberate: every
+reset writes an audit row naming issuer and target, and the target is shown in-app who
+reset them and when. The window does close, though — an outstanding link dies as soon as
+the target sets their own password, or is deactivated.
+
+### Deactivation, never deletion
+
+`deactivated_at` blocks login and revokes every session. The account, its display name,
+and everything it ever posted stay put.
 
 ## Deploying
 

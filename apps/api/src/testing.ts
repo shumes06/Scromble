@@ -8,7 +8,8 @@ export function testEnv(overrides: Record<string, string> = {}): Env {
   return loadEnv({
     NODE_ENV: 'test',
     LOG_LEVEL: 'silent',
-    DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://scromble:scromble@localhost:5432/scromble',
+    DATABASE_URL:
+      process.env.DATABASE_URL ?? 'postgres://scromble:scromble@localhost:5432/scromble',
     ...overrides,
   })
 }

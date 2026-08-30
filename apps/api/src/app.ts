@@ -5,6 +5,7 @@ import { registerClientIp } from './lib/client-ip.js'
 import { registerErrorHandler } from './lib/errors.js'
 import { loggerOptions } from './lib/logger.js'
 import { RateLimiter } from './lib/rate-limit.js'
+import { accountsRoutes } from './modules/accounts/route.js'
 import { adminRoutes } from './modules/admin/route.js'
 import { authRoutes } from './modules/auth/route.js'
 import { healthRoutes } from './modules/health/route.js'
@@ -50,6 +51,7 @@ export function buildApp(env: Env): FastifyInstance {
   healthRoutes(app, { version: env.APP_VERSION })
   authRoutes(app)
   adminRoutes(app)
+  accountsRoutes(app, { baseUrl: env.APP_BASE_URL })
 
   return app
 }

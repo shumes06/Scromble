@@ -145,6 +145,36 @@ There is deliberately **no** `/forgot-password` route and no email in the system
 
 **Deactivation, never deletion.** `deactivated_at` blocks login and hides the user from pickers; messages, files, and pages stay. Hard deletion would tear holes in channel history.
 
+> **Notes (Phase 2).** How "consuming a reset invalidates all sessions and sets
+> `must_change_pw`" was resolved in practice: *issuing* a reset revokes every session the
+> target holds and sets the flag, and *consuming* the link sets the password, clears the
+> flag and revokes sessions again before signing that browser in. Issuing has to be the
+> moment the lockout bites, or a target who still remembers their old password could keep
+> using the account; with the flag set, `requireAuth` refuses everything except `/me`,
+> logout and change-password, so they are held at the change screen either way.
+>
+> Additions this section did not name: an `audit_log` table (invariant 10); a
+> `super-admin` principal row created on first CLI use, whose password is 32 random bytes
+> thrown away immediately, so CLI actions have something to be attributed to; admin
+> actions addressed by handle rather than chosen from a directory, which keeps Phase 8's
+> member directory out of scope; and the in-app notice naming the admin who reset you,
+> which the section lists as one of the three mitigations for admin reset.
+>
+> One hardening step beyond the section: an outstanding reset link is invalidated when
+> the target changes their own password, when they are deactivated, and when any sibling
+> link is consumed. Otherwise a member who signs in with the password they still remember
+> and changes it leaves the issuing admin an hour-long key to the account they think they
+> have just taken back.
+>
+> `/signup` is proxied to the API by both nginx and the Vite dev server so it is a real
+> 404 rather than an `index.html` that renders nothing. The claim form lives at
+> `/invite/:token` and is rendered only after the server confirms the token is live;
+> unknown, expired, consumed and revoked all return the same 404.
+>
+> Deviation: "a deactivated member cannot log in but their past messages still render
+> with their name" is tested as far as Phase 2 can — login is refused, sessions are
+> revoked, and the row keeps its display name. The message half needs Phase 3.
+
 **Done when:** a fresh database has no accounts and no way to create one except the CLI; the seeded admin invites a member who claims the link; a reused or expired invite is rejected; a member changes their own password with the current one and is rejected without it; an admin resets a member's password, the member is logged out everywhere and forced to choose a new one, and the audit log names the admin; an admin attempting to reset *another admin* is refused; a deactivated member cannot log in but their past messages still render with their name.
 
 ### Phase 3 — Messaging MVP *(the load-bearing phase)*

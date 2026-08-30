@@ -9,6 +9,8 @@ const envSchema = z.object({
   HOST: z.string().default('0.0.0.0'),
   DATABASE_URL: z.string().url(),
   APP_VERSION: z.string().default('0.0.0'),
+  /** Origin of the `chat.` host. Invite and reset links printed by the CLI use it. */
+  APP_BASE_URL: z.string().url().default('http://localhost:5173'),
 })
 
 export type Env = z.infer<typeof envSchema>

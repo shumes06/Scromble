@@ -6,7 +6,7 @@ import { defineConfig } from 'tsup'
  * Everything from node_modules stays external.
  */
 export default defineConfig({
-  entry: ['src/index.ts', 'src/db/migrate.ts', 'src/db/seed.ts'],
+  entry: ['src/index.ts', 'src/db/migrate.ts', 'src/db/seed.ts', 'src/cli/admin.ts'],
   format: ['esm'],
   target: 'node20',
   platform: 'node',

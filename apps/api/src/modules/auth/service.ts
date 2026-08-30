@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { SessionUser } from '@scromble/shared'
-import type { Db } from '../../db/client.js'
+import type { Db, DbOrTx } from '../../db/client.js'
 import { sessions, users, type UserRow } from '../../db/schema.js'
 import { burnVerifyTime, verifyPassword } from '../../lib/password.js'
 import { generateCsrfToken } from '../../lib/csrf.js'
@@ -67,7 +67,7 @@ export async function createSession(db: Db, userId: string): Promise<IssuedSessi
   return { id: row.id, user: toSessionUser(user), token, csrfToken }
 }
 
-export async function revokeSession(db: Db, sessionId: string): Promise<void> {
+export async function revokeSession(db: DbOrTx, sessionId: string): Promise<void> {
   await db
     .update(sessions)
     .set({ revokedAt: new Date() })
@@ -78,7 +78,11 @@ export async function revokeSession(db: Db, sessionId: string): Promise<void> {
  * Phase 2 calls this when a reset token is consumed. `except` keeps one session alive,
  * which is what a self-service password change wants for the tab you are sitting in.
  */
-export async function revokeAllSessions(db: Db, userId: string, except?: string): Promise<void> {
+export async function revokeAllSessions(
+  db: DbOrTx,
+  userId: string,
+  except?: string,
+): Promise<void> {
   const conditions = [eq(sessions.userId, userId), isNull(sessions.revokedAt)]
   if (except) conditions.push(sql`${sessions.id} <> ${except}`)
   await db

@@ -1,14 +1,22 @@
 import {
   apiErrorSchema,
+  createInviteResponseSchema,
   healthResponseSchema,
+  inviteListResponseSchema,
+  issuedResetResponseSchema,
   loginResponseSchema,
   meResponseSchema,
+  type ChangePasswordRequest,
+  type ClaimInviteRequest,
+  type CreateInviteResponse,
   type HealthResponse,
+  type InviteSummary,
+  type IssuedResetResponse,
   type LoginRequest,
   type LoginResponse,
   type MeResponse,
 } from '@scromble/shared'
-import type { z } from 'zod'
+import { z } from 'zod'
 
 export class ApiError extends Error {
   constructor(
@@ -54,9 +62,10 @@ async function request<T extends z.ZodTypeAny>(
     )
   }
 
-  if (res.status === 204) return undefined as z.infer<T>
-  return schema.parse(await res.json())
+  return schema.parse(res.status === 204 ? undefined : await res.json())
 }
+
+const empty = z.undefined()
 
 export const fetchHealth = (): Promise<HealthResponse> => request('/health', healthResponseSchema)
 
@@ -66,4 +75,55 @@ export const login = (body: LoginRequest): Promise<LoginResponse> =>
   request('/api/auth/login', loginResponseSchema, { method: 'POST', body: JSON.stringify(body) })
 
 export const logout = (): Promise<void> =>
-  request('/api/auth/logout', meResponseSchema, { method: 'POST' }).then(() => undefined)
+  request('/api/auth/logout', empty, { method: 'POST' }).then(() => undefined)
+
+// --- Invites -----------------------------------------------------------------
+
+export const createInvite = (): Promise<CreateInviteResponse> =>
+  request('/api/admin/invites', createInviteResponseSchema, { method: 'POST' })
+
+export const listInvites = (): Promise<InviteSummary[]> =>
+  request('/api/admin/invites', inviteListResponseSchema).then((r) => r.invites)
+
+export const revokeInvite = (id: string): Promise<void> =>
+  request(`/api/admin/invites/${id}/revoke`, empty, { method: 'POST' }).then(() => undefined)
+
+/** 404 for unknown, expired, consumed and revoked alike — no form without a live invite. */
+export const checkInvite = (token: string): Promise<{ valid: true }> =>
+  request(`/api/invites/${encodeURIComponent(token)}`, z.object({ valid: z.literal(true) }))
+
+export const claimInvite = (token: string, body: ClaimInviteRequest): Promise<LoginResponse> =>
+  request(`/api/invites/${encodeURIComponent(token)}/claim`, loginResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+
+// --- Passwords ---------------------------------------------------------------
+
+export const changePassword = (body: ChangePasswordRequest): Promise<void> =>
+  request('/api/password/change', empty, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }).then(() => undefined)
+
+export const consumeReset = (token: string, newPassword: string): Promise<LoginResponse> =>
+  request(`/api/password/reset/${encodeURIComponent(token)}`, loginResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify({ newPassword }),
+  })
+
+// --- Admin actions on a member ------------------------------------------------
+
+export const resetMemberPassword = (handle: string): Promise<IssuedResetResponse> =>
+  request(
+    `/api/admin/users/${encodeURIComponent(handle)}/reset-password`,
+    issuedResetResponseSchema,
+    {
+      method: 'POST',
+    },
+  )
+
+export const deactivateMember = (handle: string): Promise<void> =>
+  request(`/api/admin/users/${encodeURIComponent(handle)}/deactivate`, empty, {
+    method: 'POST',
+  }).then(() => undefined)

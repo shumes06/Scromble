@@ -31,5 +31,21 @@ export type LoginRequest = z.infer<typeof loginRequestSchema>
 export const loginResponseSchema = z.object({ user: sessionUserSchema })
 export type LoginResponse = z.infer<typeof loginResponseSchema>
 
-export const meResponseSchema = z.object({ user: sessionUserSchema })
+/**
+ * Shown to someone whose password an admin reset. The roadmap is blunt that an admin
+ * who issues a reset link can also use it; naming the issuer to the target, in the app,
+ * is one of the three procedural mitigations that makes that trade acceptable.
+ */
+export const passwordResetNoticeSchema = z.object({
+  byHandle: z.string(),
+  byDisplayName: z.string(),
+  at: z.string(),
+})
+export type PasswordResetNotice = z.infer<typeof passwordResetNoticeSchema>
+
+export const meResponseSchema = z.object({
+  user: sessionUserSchema,
+  /** Set only while `mustChangePassword` is true because an admin reset this account. */
+  passwordResetNotice: passwordResetNoticeSchema.nullable(),
+})
 export type MeResponse = z.infer<typeof meResponseSchema>

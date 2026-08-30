@@ -1,4 +1,4 @@
-import type { Role, SessionUser } from '@scromble/shared'
+import type { Role } from '@scromble/shared'
 import { AppError } from './errors.js'
 
 /** Least to most privileged. */
@@ -23,7 +23,10 @@ export function canActOn(actor: { role: Role }, target: { role: Role }): boolean
   return RANK[actor.role] > RANK[target.role]
 }
 
-export function assertCanActOn(actor: SessionUser, target: { role: Role; id?: string }): void {
+export function assertCanActOn(
+  actor: { id: string; role: Role },
+  target: { role: Role; id?: string },
+): void {
   if (target.id === actor.id) {
     throw new AppError(403, 'forbidden', 'Use the self-service path to act on your own account')
   }

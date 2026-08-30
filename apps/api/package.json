@@ -11,7 +11,12 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:seed": "tsx src/db/seed.ts",
+    "admin:seed": "node dist/cli/admin.js seed",
+    "admin:reset": "node dist/cli/admin.js reset",
+    "admin:promote": "node dist/cli/admin.js promote",
+    "admin:demote": "node dist/cli/admin.js demote",
+    "admin:deactivate": "node dist/cli/admin.js deactivate"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.2",

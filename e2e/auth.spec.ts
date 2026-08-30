@@ -22,8 +22,11 @@ function ipFor(seed: string): string {
 const ADMIN = { handle: 'dev-admin', password: 'dev-admin-pw' }
 const MEMBER = { handle: 'dev-member', password: 'dev-member-pw' }
 
-const signIn = (request: APIRequestContext, creds: { handle: string; password: string }, ip: string) =>
-  request.post('/api/auth/login', { data: creds, headers: { 'CF-Connecting-IP': ip } })
+const signIn = (
+  request: APIRequestContext,
+  creds: { handle: string; password: string },
+  ip: string,
+) => request.post('/api/auth/login', { data: creds, headers: { 'CF-Connecting-IP': ip } })
 
 test.describe('signing in through the UI', () => {
   test.use({ extraHTTPHeaders: { 'CF-Connecting-IP': '198.51.100.251' } })
@@ -106,7 +109,9 @@ test('ten bad passwords trip the limiter for that client IP', async ({ request }
   expect((await signIn(request, MEMBER, ip)).status()).toBe(429)
 
   // A different client is untouched.
-  expect((await signIn(request, MEMBER, ipFor(`${test.info().title}:bystander`))).status()).toBe(200)
+  expect((await signIn(request, MEMBER, ipFor(`${test.info().title}:bystander`))).status()).toBe(
+    200,
+  )
 })
 
 test('the role gate lets an admin through and refuses a member', async ({ request }) => {

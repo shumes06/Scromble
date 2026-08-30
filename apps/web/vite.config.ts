@@ -14,6 +14,8 @@ export default defineConfig({
     proxy: {
       '/health': apiTarget,
       '/api': apiTarget,
+      // No signup. Proxied so dev 404s exactly like nginx does (invariant 1).
+      '/signup': apiTarget,
       '/socket.io': { target: apiTarget, ws: true },
     },
   },
@@ -23,6 +25,8 @@ export default defineConfig({
     proxy: {
       '/health': apiTarget,
       '/api': apiTarget,
+      // No signup. Proxied so dev 404s exactly like nginx does (invariant 1).
+      '/signup': apiTarget,
       '/socket.io': { target: apiTarget, ws: true },
     },
   },

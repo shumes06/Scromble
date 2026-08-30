@@ -15,7 +15,8 @@ let app: FastifyInstance
  * that header, cannot leak between tests. That the isolation works at all is itself
  * evidence for security invariant 8.
  */
-const freshIp = () => `203.0.113.${Math.floor(Math.random() * 250) + 1}.${randomBytes(2).toString('hex')}`
+const freshIp = () =>
+  `203.0.113.${Math.floor(Math.random() * 250) + 1}.${randomBytes(2).toString('hex')}`
 
 const login = (handle: string, password: string, ip = freshIp()) =>
   app.inject({

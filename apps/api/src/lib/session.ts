@@ -76,10 +76,7 @@ export async function loadSession(db: Db, token: string): Promise<ActiveSession 
   if (row.deactivatedAt) return null
 
   if (Date.now() - row.lastSeenAt.getTime() > LAST_SEEN_REFRESH_MS) {
-    await db
-      .update(sessions)
-      .set({ lastSeenAt: new Date() })
-      .where(eq(sessions.id, row.sessionId))
+    await db.update(sessions).set({ lastSeenAt: new Date() }).where(eq(sessions.id, row.sessionId))
   }
 
   return {
@@ -108,6 +105,14 @@ export function currentUser(req: FastifyRequest): SessionUser {
   return req.user
 }
 
+/**
+ * While `must_change_pw` is set, the account can do exactly three things: find out who
+ * it is, sign out, and choose a new password. This is what makes an admin reset stick —
+ * the target is locked out of the app whether they follow the reset link or sign in with
+ * the old password they still remember.
+ */
+const PASSWORD_CHANGE_EXEMPT = new Set(['/api/auth/me', '/api/auth/logout', '/api/password/change'])
+
 export const requireAuth: preHandlerHookHandler = async (req) => {
   const token = req.cookies[SESSION_COOKIE]
   if (!token) throw new AppError(401, 'unauthenticated', 'Sign in first')
@@ -120,6 +125,10 @@ export const requireAuth: preHandlerHookHandler = async (req) => {
 
   req.session = session
   req.user = session.user
+
+  if (session.user.mustChangePassword && !PASSWORD_CHANGE_EXEMPT.has(req.routeOptions.url ?? '')) {
+    throw new AppError(403, 'password_change_required', 'Choose a new password to continue')
+  }
 }
 
 /**

@@ -4,6 +4,7 @@ import { AppError } from '../../lib/errors.js'
 import { parseBody } from '../../lib/validate.js'
 import { clearAuthCookies, currentUser, issueAuthCookies, requireAuth } from '../../lib/session.js'
 import { authenticate, createSession, revokeSession } from './service.js'
+import { passwordResetNotice } from '../accounts/service.js'
 
 export function authRoutes(app: FastifyInstance): void {
   app.post('/api/auth/login', async (req, reply): Promise<LoginResponse> => {
@@ -39,6 +40,7 @@ export function authRoutes(app: FastifyInstance): void {
   })
 
   app.get('/api/auth/me', { preHandler: requireAuth }, async (req): Promise<MeResponse> => {
-    return { user: currentUser(req) }
+    const user = currentUser(req)
+    return { user, passwordResetNotice: await passwordResetNotice(app.db, user) }
   })
 }
