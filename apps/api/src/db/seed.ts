@@ -1,10 +1,15 @@
-import { eq, sql } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import { Readable } from 'node:stream'
+import { and, eq, sql } from 'drizzle-orm'
 import { loadEnv } from '../lib/env.js'
 import { createDb, type Db } from './client.js'
-import { channelMembers, channels, users } from './schema.js'
+import { channelMembers, channels, customEmoji, reactions, users } from './schema.js'
 import { hashPassword } from '../lib/password.js'
 import { InProcessEventBus } from '../lib/eventbus.js'
+import { configureFileUrls } from '../lib/file-urls.js'
+import { LocalStorage, storageKeyFor } from '../lib/storage.js'
 import { sendMessage } from '../modules/messages/service.js'
+import { toggleReaction } from '../modules/reactions/service.js'
 
 /**
  * Development fixtures only. Real accounts come from the Phase 2 CLI and admin invites;
@@ -17,7 +22,7 @@ export const SEED_USERS = [
 ] as const
 
 /** Re-runnable: a second `pnpm db:seed` resets these accounts rather than failing. */
-export async function seed(db: Db): Promise<void> {
+export async function seed(db: Db, uploadDir = './uploads'): Promise<void> {
   for (const user of SEED_USERS) {
     const passwordHash = await hashPassword(user.password)
     const [existing] = await db
@@ -49,6 +54,13 @@ export async function seed(db: Db): Promise<void> {
   }
 
   await seedChannels(db)
+
+  const [admin] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(sql`lower(${users.handle}) = 'dev-admin'`)
+    .limit(1)
+  if (admin) await seedEmoji(db, uploadDir, admin)
 }
 
 export const SEED_CHANNELS = [
@@ -105,14 +117,26 @@ async function seedChannels(db: Db): Promise<void> {
     }
   }
 
-  await seedMessages(db, admin)
+  const member = people.find((p) => p.handle === 'dev-member')
+  await seedMessages(db, admin, member)
 }
 
+/** A 1x1 PNG, so the seeded emoji is a real image rather than a broken one. */
+const SEED_EMOJI_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)
+
 /**
- * Through the real service, not straight into the table: seeded messages then carry the
- * same `seq`/`rev` numbering everything else depends on, and cannot drift from it.
+ * Through the real services, not straight into the tables: seeded messages carry the
+ * same `seq`/`rev` numbering everything else depends on, seeded reactions go through
+ * the same toggle, and none of it can drift from what the app itself would write.
  */
-async function seedMessages(db: Db, admin: { id: string; role: 'member' | 'admin' | 'super_admin' }): Promise<void> {
+async function seedMessages(
+  db: Db,
+  admin: { id: string; role: 'member' | 'admin' | 'super_admin' },
+  member: { id: string; role: 'member' | 'admin' | 'super_admin' } | undefined,
+): Promise<void> {
   const [general] = await db
     .select({ id: channels.id })
     .from(channels)
@@ -121,15 +145,57 @@ async function seedMessages(db: Db, admin: { id: string; role: 'member' | 'admin
   if (!general) return
 
   const bus = new InProcessEventBus()
-  const greetings = ['Welcome to Scromble.', 'This channel was made by the seed script.']
+  const actor = { id: admin.id, role: admin.role }
+  const greetings = [
+    'Welcome to Scromble. Try **bold**, `code`, and a list:\n\n- threads\n- reactions\n- files',
+    'This channel was made by the seed script.',
+  ]
 
+  const sent = []
   for (const [index, body] of greetings.entries()) {
     // Idempotency keys fixed to the seed, so re-seeding does not stack up copies.
-    await sendMessage(db, bus, { id: admin.id, role: admin.role }, general.id, {
-      body,
-      clientMsgId: `seed-general-${index}`,
-    })
+    sent.push(
+      await sendMessage(db, bus, actor, general.id, { body, clientMsgId: `seed-general-${index}` }),
+    )
   }
+
+  // A thread, so a fresh workspace shows what one looks like.
+  const parent = sent[0]
+  if (parent && member) {
+    await sendMessage(db, bus, { id: member.id, role: member.role }, general.id, {
+      body: 'And replies hang off a message like this one.',
+      clientMsgId: 'seed-general-reply-0',
+      parentId: parent.id,
+    })
+
+    // Idempotent because toggling twice would take it straight back off again.
+    const [existing] = await db
+      .select({ emoji: reactions.emoji })
+      .from(reactions)
+      .where(and(eq(reactions.messageId, parent.id), eq(reactions.userId, member.id)))
+      .limit(1)
+    if (!existing) {
+      await toggleReaction(db, bus, { id: member.id, role: member.role }, parent.id, '👋')
+    }
+  }
+}
+
+/** One custom emoji, so `:scromble:` resolves to something on a fresh workspace. */
+async function seedEmoji(db: Db, uploadDir: string, admin: { id: string }): Promise<void> {
+  const [existing] = await db
+    .select({ id: customEmoji.id })
+    .from(customEmoji)
+    .where(sql`lower(${customEmoji.name}) = 'scromble'`)
+    .limit(1)
+  if (existing) return
+
+  const id = randomUUID()
+  const storageKey = storageKeyFor(id, 'emoji')
+  await new LocalStorage(uploadDir).put(storageKey, Readable.from(SEED_EMOJI_PNG))
+
+  await db
+    .insert(customEmoji)
+    .values({ id, name: 'scromble', storageKey, createdBy: admin.id })
 }
 
 const env = loadEnv()
@@ -137,9 +203,10 @@ if (env.NODE_ENV === 'production') {
   throw new Error('refusing to seed development accounts into a production database')
 }
 
+configureFileUrls(env.APP_SECRET)
 const { sql: client, db } = createDb(env.DATABASE_URL)
 try {
-  await seed(db)
+  await seed(db, env.UPLOAD_DIR)
   console.log(
     `seeded ${SEED_USERS.length} development accounts and ${SEED_CHANNELS.length} channels`,
   )

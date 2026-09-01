@@ -6,6 +6,7 @@ import { useSession } from './features/auth/useSession.js'
 import { AdminPanel } from './features/accounts/AdminPanel.js'
 import { ChangePassword } from './features/accounts/ChangePassword.js'
 import { ClaimInvite } from './features/accounts/ClaimInvite.js'
+import { EmojiManager } from './features/emoji/EmojiManager.js'
 import { SetPassword } from './features/accounts/SetPassword.js'
 
 /**
@@ -91,6 +92,14 @@ export function App() {
             </div>
           </details>
         )}
+        <details className="text-sm">
+          <summary data-testid="emoji-toggle" className="cursor-pointer text-neutral-600">
+            Emoji
+          </summary>
+          <div className="absolute z-10 mt-2 w-96 rounded border border-neutral-200 bg-white p-3 shadow">
+            <EmojiManager />
+          </div>
+        </details>
         <details className="text-sm">
           <summary
             data-testid="change-password-toggle"

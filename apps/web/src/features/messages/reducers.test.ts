@@ -8,6 +8,7 @@ import {
   prependScrollback,
   renderable,
   seedScrollback,
+  threadReplies,
   type ChannelState,
 } from './reducers.js'
 
@@ -27,6 +28,12 @@ function message(over: Partial<Message> & { seq: number }): Message {
     createdAt: new Date(2026, 0, 1, 0, 0, over.seq).toISOString(),
     editedAt: null,
     deletedAt: null,
+    parentId: null,
+    alsoSendToChannel: false,
+    replyCount: 0,
+    reactions: [],
+    attachments: [],
+    unfurl: null,
     ...over,
   }
 }
@@ -143,6 +150,8 @@ describe('optimistic sends', () => {
     authorDisplayName: 'Ada',
     createdAt: new Date(2026, 0, 1, 0, 0, 1).toISOString(),
     failed: false,
+    parentId: null,
+    attachments: [],
   }
 
   it('shows the message immediately, at the bottom', () => {
@@ -269,5 +278,60 @@ describe('a client that was disconnected mid-conversation', () => {
       'line 3',
       'line 6',
     ])
+  })
+})
+
+/**
+ * Thread replies travel in the same backfill as everything else and live in the same
+ * store, so the separation between "in the channel" and "in a thread" is made here, at
+ * render time, rather than by keeping two copies of the truth.
+ */
+describe('threads and the channel view', () => {
+  const reply = (seq: number, parentId: string, over: Partial<Message> = {}) =>
+    message({ seq, parentId, ...over })
+
+  it('keeps a reply out of the channel', () => {
+    const state = live(emptyChannel(), message({ seq: 1 }), reply(2, 'msg-1'))
+
+    expect(renderable(state).map((r) => r.key)).toEqual(['msg-1'])
+    expect(threadReplies(state, 'msg-1').map((r) => r.key)).toEqual(['msg-2'])
+  })
+
+  it('shows a reply in both places when it was also sent to the channel', () => {
+    const state = live(
+      emptyChannel(),
+      message({ seq: 1 }),
+      reply(2, 'msg-1', { alsoSendToChannel: true }),
+    )
+
+    expect(renderable(state).map((r) => r.key)).toEqual(['msg-1', 'msg-2'])
+    expect(threadReplies(state, 'msg-1').map((r) => r.key)).toEqual(['msg-2'])
+  })
+
+  it('puts an optimistic reply in its thread rather than in the channel', () => {
+    const state = addPending(live(emptyChannel(), message({ seq: 1 })), {
+      clientMsgId: 'pending-reply',
+      body: 'answering',
+      authorId: AUTHOR,
+      authorHandle: 'ada',
+      authorDisplayName: 'Ada',
+      createdAt: new Date(2026, 0, 1, 0, 1).toISOString(),
+      failed: false,
+      parentId: 'msg-1',
+      attachments: [],
+    })
+
+    expect(renderable(state).map((r) => r.key)).toEqual(['msg-1'])
+    expect(threadReplies(state, 'msg-1').map((r) => r.key)).toEqual(['pending-reply'])
+  })
+
+  /** A reply count is a property of the parent, so it arrives as an updated parent. */
+  it('updates the parent in place when its reply count changes', () => {
+    let state = live(emptyChannel(), message({ seq: 1, replyCount: 0 }))
+    state = applyLiveMessage(state, message({ seq: 1, rev: 2, replyCount: 1 }))
+
+    const parent = renderable(state)[0]
+    expect(parent?.kind === 'sent' && parent.message.replyCount).toBe(1)
+    expect(state.cursor).toBe(2)
   })
 })

@@ -27,6 +27,8 @@ services:
       APP_VERSION: ${APP_VERSION:-0.0.0}
       APP_BASE_URL: ${APP_BASE_URL}
       DATABASE_URL: ${DATABASE_URL}
+      APP_SECRET: ${APP_SECRET}
+      UPLOAD_DIR: /app/uploads
       API_PORT: 3000
       PAGES_PORT: 3001
     depends_on:

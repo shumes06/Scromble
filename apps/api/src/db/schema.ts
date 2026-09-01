@@ -3,6 +3,7 @@ import {
   boolean,
   index,
   jsonb,
+  foreignKey,
   pgEnum,
   pgTable,
   primaryKey,
@@ -211,6 +212,15 @@ export const messages = pgTable(
     seq: bigint('seq', { mode: 'number' }).notNull(),
     rev: bigint('rev', { mode: 'number' }).notNull(),
     clientMsgId: text('client_msg_id').notNull(),
+    /**
+     * A thread reply. Replies still take a `seq` in the channel — they are messages in
+     * it — but the channel's own scrollback filters them out unless the author asked
+     * for the echo below. Threads are one level deep: a reply's parent is always a
+     * top-level message, which is enforced in the service.
+     */
+    parentId: uuid('parent_id'),
+    /** Slack's "also send to channel": the reply appears in the channel as well. */
+    alsoSendToChannel: boolean('also_send_to_channel').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     editedAt: timestamp('edited_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -219,6 +229,8 @@ export const messages = pgTable(
     uniqueIndex('messages_channel_seq_idx').on(t.channelId, t.seq),
     uniqueIndex('messages_channel_rev_idx').on(t.channelId, t.rev),
     uniqueIndex('messages_idempotency_idx').on(t.channelId, t.authorId, t.clientMsgId),
+    index('messages_parent_idx').on(t.parentId),
+    foreignKey({ columns: [t.parentId], foreignColumns: [t.id], name: 'messages_parent_fk' }),
   ],
 )
 
@@ -250,3 +262,106 @@ export const channelMembers = pgTable(
 export type ChannelRow = typeof channels.$inferSelect
 export type MessageRow = typeof messages.$inferSelect
 export type ChannelMemberRow = typeof channelMembers.$inferSelect
+
+
+// --- Phase 4: rich messages --------------------------------------------------
+
+/**
+ * Everything in this phase changes how a message *renders*, so everything here bumps
+ * that message's `rev`. A reaction, a reply, an attachment and an unfurl are all just
+ * new reasons for the row to be re-sent — which means Phase 3's reconnect-and-backfill
+ * already covers the lot, and no second sync mechanism exists to drift from the first.
+ */
+
+/**
+ * Uploaded before the message that carries it exists, so `message_id` starts null and
+ * the send claims it. `uploaded_by` is what stops one person attaching another's
+ * upload; orphans are simply rows that were never claimed, which Phase 8's retention
+ * job can sweep on age.
+ */
+export const attachments = pgTable(
+  'attachments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    messageId: uuid('message_id').references(() => messages.id),
+    uploadedBy: uuid('uploaded_by')
+      .notNull()
+      .references(() => users.id),
+    storageKey: text('storage_key').notNull(),
+    filename: text('filename').notNull(),
+    mime: text('mime').notNull(),
+    size: bigint('size', { mode: 'number' }).notNull(),
+    width: bigint('width', { mode: 'number' }),
+    height: bigint('height', { mode: 'number' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('attachments_message_idx').on(t.messageId)],
+)
+
+/**
+ * One row per person per emoji per message, so the reactor list is just the rows and
+ * the count is just how many there are. No counter column: counters drift, and this is
+ * the same reasoning that keeps unread state on one column (CLAUDE.md).
+ *
+ * `emoji` is either a literal unicode grapheme or `:name:` naming a row in custom_emoji.
+ */
+export const reactions = pgTable(
+  'reactions',
+  {
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => messages.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    emoji: text('emoji').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.userId, t.emoji] }),
+    index('reactions_message_idx').on(t.messageId),
+  ],
+)
+
+/** Workspace-wide custom emoji, referenced from a reaction as `:name:`. */
+export const customEmoji = pgTable(
+  'custom_emoji',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    storageKey: text('storage_key').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('custom_emoji_name_lower_idx').on(sql`lower(${t.name})`)],
+)
+
+/**
+ * At most one per message, for the first link in it. Slack unfurls several; one covers
+ * the overwhelming majority of messages here and keeps the fetcher's blast radius to a
+ * single outbound request per message.
+ *
+ * `failed_at` is recorded as well as success: without it a message whose link is
+ * unreachable would be retried on every restart, and the unfurler is the one thing in
+ * this app that makes outbound requests.
+ */
+export const messageUnfurls = pgTable('message_unfurls', {
+  messageId: uuid('message_id')
+    .primaryKey()
+    .references(() => messages.id),
+  url: text('url').notNull(),
+  title: text('title'),
+  description: text('description'),
+  imageUrl: text('image_url'),
+  siteName: text('site_name'),
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }),
+  failedAt: timestamp('failed_at', { withTimezone: true }),
+})
+
+export type AttachmentRow = typeof attachments.$inferSelect
+export type ReactionRow = typeof reactions.$inferSelect
+export type CustomEmojiRow = typeof customEmoji.$inferSelect
+export type MessageUnfurlRow = typeof messageUnfurls.$inferSelect

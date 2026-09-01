@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { MESSAGE_PAGE_SIZE, type Message, type SessionUser } from '@scromble/shared'
+import { MESSAGE_PAGE_SIZE, type Attachment, type Message, type SessionUser } from '@scromble/shared'
 import * as api from '../../lib/api.js'
 import {
   addPending,
@@ -43,6 +43,18 @@ export async function loadChannel(channelId: string): Promise<void> {
   }
 }
 
+/**
+ * A thread's replies, folded into the same channel state everything else lives in.
+ *
+ * They are keyed by id alongside the channel's own messages, so a reply that arrives
+ * over the socket and a reply that arrives from this fetch are the same upsert — and
+ * the thread view is a filter over the store rather than a second copy of it.
+ */
+export async function loadThread(channelId: string, parentId: string): Promise<void> {
+  const { parent, replies } = await api.fetchThread(parentId)
+  update(channelId, (prev) => absorbMessages(prev, [parent, ...replies]))
+}
+
 export async function loadOlder(channelId: string): Promise<void> {
   const state = stateOf(channelId)
   if (!state.hasMore || state.oldestSeq === null) return
@@ -79,6 +91,14 @@ export async function backfillAll(): Promise<void> {
   await Promise.all(ids.map((id) => backfill(id).catch(() => undefined)))
 }
 
+/** Upsert without touching the cursor: these arrived by request, not in rev order. */
+function absorbMessages(state: ChannelState, incoming: Message[]): ChannelState {
+  return incoming.reduce(
+    (acc, message) => ({ ...acc, messages: { ...acc.messages, [message.id]: message } }),
+    state,
+  )
+}
+
 export function receiveLive(message: Message): void {
   const before = stateOf(message.channelId)
   // Nothing has been loaded for this channel yet, so there is no cursor to reason
@@ -91,9 +111,20 @@ export function receiveLive(message: Message): void {
   if (stateOf(message.channelId).gap) void backfill(message.channelId)
 }
 
-async function deliver(channelId: string, clientMsgId: string, body: string): Promise<void> {
+async function deliver(
+  channelId: string,
+  clientMsgId: string,
+  body: string,
+  opts: { attachments?: Attachment[]; parentId?: string; alsoSendToChannel?: boolean } = {},
+): Promise<void> {
   try {
-    const message = await api.sendMessage(channelId, { body, clientMsgId })
+    const message = await api.sendMessage(channelId, {
+      body,
+      clientMsgId,
+      ...(opts.attachments?.length ? { attachmentIds: opts.attachments.map((a) => a.id) } : {}),
+      ...(opts.parentId ? { parentId: opts.parentId } : {}),
+      ...(opts.alsoSendToChannel ? { alsoSendToChannel: true } : {}),
+    })
     // The socket echo usually retires the pending copy first; doing it here as well
     // means a client with no socket at all still sees its own message land.
     update(channelId, (prev) => applyLiveMessage(prev, message))
@@ -103,7 +134,12 @@ async function deliver(channelId: string, clientMsgId: string, body: string): Pr
 }
 
 /** Optimistic send: the message is on screen before the server has heard about it. */
-export async function send(channelId: string, body: string, user: SessionUser): Promise<void> {
+export async function send(
+  channelId: string,
+  body: string,
+  user: SessionUser,
+  opts: { attachments?: Attachment[]; parentId?: string; alsoSendToChannel?: boolean } = {},
+): Promise<void> {
   const clientMsgId = crypto.randomUUID()
 
   update(channelId, (prev) =>
@@ -115,10 +151,14 @@ export async function send(channelId: string, body: string, user: SessionUser): 
       authorDisplayName: user.displayName,
       createdAt: new Date().toISOString(),
       failed: false,
+      parentId: opts.parentId ?? null,
+      // Already uploaded by the time this runs, so the optimistic copy shows the real
+      // image rather than a placeholder that swaps out a moment later.
+      attachments: opts.attachments ?? [],
     }),
   )
 
-  await deliver(channelId, clientMsgId, body)
+  await deliver(channelId, clientMsgId, body, opts)
 }
 
 /**
@@ -131,10 +171,19 @@ export async function retry(channelId: string, clientMsgId: string): Promise<voi
   const pending = stateOf(channelId).pending[clientMsgId]
   if (!pending) return
 
-  update(channelId, (prev) =>
-    addPending(prev, { ...pending, failed: false }),
-  )
-  await deliver(channelId, clientMsgId, pending.body)
+  update(channelId, (prev) => addPending(prev, { ...pending, failed: false }))
+  await deliver(channelId, clientMsgId, pending.body, {
+    attachments: pending.attachments,
+    ...(pending.parentId ? { parentId: pending.parentId } : {}),
+  })
+}
+
+/** Toggling is idempotent per person, so a double tap cannot leave two reactions. */
+export async function react(channelId: string, messageId: string, emoji: string): Promise<void> {
+  const message = await api.toggleReaction(messageId, emoji)
+  // The socket echo usually arrives first; applying it here as well means a client with
+  // no socket still sees its own reaction land.
+  update(channelId, (prev) => applyLiveMessage(prev, message))
 }
 
 export function discardPending(channelId: string, clientMsgId: string): void {

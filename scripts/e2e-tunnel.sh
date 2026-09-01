@@ -21,7 +21,12 @@ set -euo pipefail
 # CF-Connecting-IP with the true client address, so the Phase 1 and 2 tests — which
 # isolate themselves by spoofing that header — cannot work behind a real edge. They keep
 # their coverage on the local stack, where nothing is in front to overwrite it.
-SPEC="${1:-e2e/messaging.spec.ts}"
+# Both realtime specs by default. Phase 3's is here because localhost never drops an
+# idle socket; Phase 4's because the upload cap exists to sit under Cloudflare's request
+# body limit, and only a real edge can show whether it does.
+SPEC=("${@:-e2e/messaging.spec.ts e2e/rich-messages.spec.ts}")
+# shellcheck disable=SC2206
+SPEC=(${SPEC[*]})
 
 : "${DATABASE_URL:=postgres://scromble:scromble@localhost:5432/scromble}"
 export DATABASE_URL
@@ -133,5 +138,5 @@ wait_for_tunnel
 # around. Hand it the address instead.
 export E2E_HOST_RESOLVER_RULES="MAP $TUNNEL_HOST $TUNNEL_IP"
 
-echo "running $SPEC through $BASE_URL"
-E2E_BASE_URL="$BASE_URL" pnpm exec playwright test "$SPEC" --reporter=list
+echo "running ${SPEC[*]} through $BASE_URL"
+E2E_BASE_URL="$BASE_URL" pnpm exec playwright test "${SPEC[@]}" --reporter=list

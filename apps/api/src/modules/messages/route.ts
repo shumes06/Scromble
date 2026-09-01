@@ -8,11 +8,20 @@ import {
   type MessageChanges,
   type MessagePage,
   type MessageResponse,
+  type ThreadResponse,
 } from '@scromble/shared'
 import { currentUser, requireAuth } from '../../lib/session.js'
 import { parseBody } from '../../lib/validate.js'
 import type { Viewer } from '../channels/policy.js'
-import { deleteMessage, editMessage, listChanges, listMessages, sendMessage } from './service.js'
+import { unfurlInBackground } from '../unfurl/service.js'
+import {
+  deleteMessage,
+  editMessage,
+  listChanges,
+  listMessages,
+  listThread,
+  sendMessage,
+} from './service.js'
 
 const viewerOf = (user: { id: string; role: Viewer['role'] }): Viewer => ({
   id: user.id,
@@ -55,7 +64,17 @@ export function messageRoutes(app: FastifyInstance): void {
     // Idempotent on clientMsgId, so a retry after a dropped socket is not a second
     // message — hence 200 rather than 201, since the send may well be the same one.
     const message = await sendMessage(app.db, app.bus, viewerOf(currentUser(req)), req.params.ref, body)
+
+    // Deliberately not awaited: the preview arrives as an update, and the author is not
+    // kept waiting on someone else's web server.
+    if (message.body) unfurlInBackground(app.db, app.bus, { id: message.id, body: message.body }, req.log)
+
     return { message }
+  })
+
+  /** A thread. The REST twin of the events a client sees while it has one open. */
+  app.get<Id>('/api/messages/:id/thread', authed, async (req): Promise<ThreadResponse> => {
+    return listThread(app.db, viewerOf(currentUser(req)), req.params.id)
   })
 
   app.patch<Id>('/api/messages/:id', authed, async (req): Promise<MessageResponse> => {

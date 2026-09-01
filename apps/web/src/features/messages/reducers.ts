@@ -1,4 +1,4 @@
-import type { Message, MessageChanges, MessagePage } from '@scromble/shared'
+import type { Attachment, Message, MessageChanges, MessagePage } from '@scromble/shared'
 
 /** A message this client has sent but not yet seen come back from the server. */
 export type PendingMessage = {
@@ -9,6 +9,10 @@ export type PendingMessage = {
   authorDisplayName: string
   createdAt: string
   failed: boolean
+  /** Set when the optimistic copy belongs to a thread rather than to the channel. */
+  parentId: string | null
+  /** Already uploaded, so the optimistic copy shows the real image straight away. */
+  attachments: Attachment[]
 }
 
 export type ChannelState = {
@@ -137,18 +141,39 @@ export type Rendered =
   | { kind: 'sent'; key: string; message: Message }
   | { kind: 'pending'; key: string; message: PendingMessage }
 
-/**
- * What the channel actually shows: confirmed messages in channel order, then this
- * client's own unconfirmed ones at the bottom, which is where the sender expects them.
- */
-export function renderable(state: ChannelState): Rendered[] {
+const order = (state: ChannelState, keep: (m: Message) => boolean, pendingIn: (p: PendingMessage) => boolean): Rendered[] => {
   const sent = Object.values(state.messages)
+    .filter(keep)
     .sort((a, b) => a.seq - b.seq)
     .map((message): Rendered => ({ kind: 'sent', key: message.id, message }))
 
   const pending = Object.values(state.pending)
+    .filter(pendingIn)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .map((message): Rendered => ({ kind: 'pending', key: message.clientMsgId, message }))
 
   return [...sent, ...pending]
+}
+
+/**
+ * What the channel shows: top-level messages, plus the thread replies whose authors
+ * asked for the echo. Replies live in the same store — the backfill returns them and a
+ * client needs them for any thread it has open — so this is where they are kept out of
+ * the channel rather than at the point they arrive.
+ */
+export function renderable(state: ChannelState): Rendered[] {
+  return order(
+    state,
+    (m) => m.parentId === null || m.alsoSendToChannel,
+    (p) => p.parentId === null,
+  )
+}
+
+/** One thread's replies, in the same order they were written. */
+export function threadReplies(state: ChannelState, parentId: string): Rendered[] {
+  return order(
+    state,
+    (m) => m.parentId === parentId,
+    (p) => p.parentId === parentId,
+  )
 }

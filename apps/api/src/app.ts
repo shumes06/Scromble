@@ -1,4 +1,5 @@
 import cookie from '@fastify/cookie'
+import multipart from '@fastify/multipart'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { createDb, type Db } from './db/client.js'
 import { registerClientIp } from './lib/client-ip.js'
@@ -6,13 +7,18 @@ import { registerErrorHandler } from './lib/errors.js'
 import { loggerOptions } from './lib/logger.js'
 import { RateLimiter } from './lib/rate-limit.js'
 import { InProcessEventBus, type EventBus } from './lib/eventbus.js'
+import { configureFileUrls } from './lib/file-urls.js'
+import { LocalStorage, type Storage } from './lib/storage.js'
 import { accountsRoutes } from './modules/accounts/route.js'
 import { adminRoutes } from './modules/admin/route.js'
 import { authRoutes } from './modules/auth/route.js'
 import { channelRoutes } from './modules/channels/route.js'
 import { healthRoutes } from './modules/health/route.js'
 import { messageRoutes } from './modules/messages/route.js'
+import { reactionRoutes } from './modules/reactions/route.js'
+import { uploadRoutes } from './modules/uploads/route.js'
 import { attachGateway, type Gateway } from './modules/realtime/gateway.js'
+import { MAX_UPLOAD_BYTES } from '@scromble/shared'
 import type { Env } from './lib/env.js'
 
 /** Ten bad passwords from one client IP, then a fifteen-minute cool-off. */
@@ -27,6 +33,7 @@ declare module 'fastify' {
     /** Services publish here; only the realtime gateway turns events into sockets. */
     bus: EventBus
     gateway: Gateway
+    storage: Storage
   }
 }
 
@@ -43,10 +50,16 @@ export function buildApp(env: Env): FastifyInstance {
   sweep.unref()
 
   const bus = new InProcessEventBus((err) => app.log.error({ err }, 'event subscriber failed'))
+  const storage = new LocalStorage(env.UPLOAD_DIR)
+
+  // Process configuration, set once, like the logger: attachment URLs are signed
+  // wherever a message is built and there is no request in scope at that point.
+  configureFileUrls(env.APP_SECRET)
 
   app.decorate('db', db)
   app.decorate('loginLimiter', loginLimiter)
   app.decorate('bus', bus)
+  app.decorate('storage', storage)
   app.decorateRequest('user', null)
   app.decorateRequest('session', null)
 
@@ -65,6 +78,9 @@ export function buildApp(env: Env): FastifyInstance {
   })
 
   app.register(cookie)
+  // One file per request is all any route here wants; the per-route limit is the cap
+  // that actually matters and it is set where the file is read.
+  app.register(multipart, { limits: { files: 1, fileSize: MAX_UPLOAD_BYTES } })
 
   registerClientIp(app)
   registerErrorHandler(app)
@@ -74,6 +90,8 @@ export function buildApp(env: Env): FastifyInstance {
   accountsRoutes(app, { baseUrl: env.APP_BASE_URL })
   channelRoutes(app)
   messageRoutes(app)
+  reactionRoutes(app)
+  uploadRoutes(app)
 
   return app
 }

@@ -1,51 +1,18 @@
 import { useEffect, useState } from 'react'
 import type { Channel, SessionUser } from '@scromble/shared'
-import * as api from '../../lib/api.js'
 import { ApiError } from '../../lib/api.js'
-import { emptyChannel } from './reducers.js'
-import { discardPending, loadChannel, loadOlder, retry, send, useMessageStore } from './store.js'
-import { MessageList } from './MessageList.js'
 import {
   useAddChannelMember,
   useArchiveChannel,
   useJoinChannel,
   useLeaveChannel,
 } from '../channels/useChannels.js'
-
-function Composer({ channel, viewer }: { channel: Channel; viewer: SessionUser }) {
-  const [body, setBody] = useState('')
-
-  return (
-    <form
-      className="flex gap-2 border-t border-neutral-200 p-3"
-      onSubmit={(e) => {
-        e.preventDefault()
-        const text = body.trim()
-        if (!text) return
-        // Cleared immediately: the optimistic copy is already in the list, so the box
-        // being empty is the truthful state even before the server has answered.
-        setBody('')
-        void send(channel.id, text, viewer)
-      }}
-    >
-      <input
-        aria-label="Message"
-        data-testid="composer"
-        placeholder={`Message #${channel.name}`}
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        className="flex-1 rounded border border-neutral-300 px-2 py-1.5 text-sm"
-      />
-      <button
-        type="submit"
-        disabled={!body.trim()}
-        className="rounded bg-neutral-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"
-      >
-        Send
-      </button>
-    </form>
-  )
-}
+import { useCustomEmoji } from '../emoji/useCustomEmoji.js'
+import { Composer } from './Composer.js'
+import { MessageList } from './MessageList.js'
+import { ThreadPanel } from './ThreadPanel.js'
+import { emptyChannel } from './reducers.js'
+import { discardPending, loadChannel, loadOlder, retry, useMessageStore } from './store.js'
 
 function Header({ channel, viewer }: { channel: Channel; viewer: SessionUser }) {
   const [handle, setHandle] = useState('')
@@ -139,41 +106,61 @@ function Header({ channel, viewer }: { channel: Channel; viewer: SessionUser }) 
 export function ChannelView({ channel, viewer }: { channel: Channel; viewer: SessionUser }) {
   const state = useMessageStore((s) => s.channels[channel.id]) ?? emptyChannel()
   const loading = useMessageStore((s) => s.loading[channel.id]) ?? false
+  const customEmoji = useCustomEmoji()
+  const [threadParentId, setThreadParentId] = useState<string | null>(null)
+
+  const canPost = channel.joined && !channel.archivedAt
 
   // The cold load. Nothing here depends on a socket having connected.
   useEffect(() => {
     if (!state.loaded && !loading) void loadChannel(channel.id)
   }, [channel.id, state.loaded, loading])
 
-  return (
-    <section className="flex min-w-0 flex-1 flex-col">
-      <Header channel={channel} viewer={viewer} />
+  // A thread belongs to the channel it was opened from.
+  useEffect(() => setThreadParentId(null), [channel.id])
 
-      {!state.loaded && loading ? (
-        <p className="p-3 text-sm text-neutral-500">Loading messages…</p>
-      ) : (
-        <MessageList
-          state={state}
+  return (
+    <div className="flex min-w-0 flex-1">
+      <section className="flex min-w-0 flex-1 flex-col">
+        <Header channel={channel} viewer={viewer} />
+
+        {!state.loaded && loading ? (
+          <p className="p-3 text-sm text-neutral-500">Loading messages…</p>
+        ) : (
+          <MessageList
+            state={state}
+            viewer={viewer}
+            channelId={channel.id}
+            customEmoji={customEmoji}
+            canPost={canPost}
+            onLoadOlder={() => void loadOlder(channel.id)}
+            onOpenThread={setThreadParentId}
+            // Retries reuse the original key, so a send whose response went missing is
+            // recognised rather than duplicated.
+            onRetry={(clientMsgId) => void retry(channel.id, clientMsgId)}
+            onDiscard={(clientMsgId) => discardPending(channel.id, clientMsgId)}
+          />
+        )}
+
+        {canPost ? (
+          <Composer channelId={channel.id} channelName={channel.name} viewer={viewer} />
+        ) : (
+          <p className="border-t border-neutral-200 p-3 text-sm text-neutral-500">
+            {channel.archivedAt ? 'This channel is archived.' : 'Join this channel to post in it.'}
+          </p>
+        )}
+      </section>
+
+      {threadParentId && (
+        <ThreadPanel
+          key={threadParentId}
+          channel={channel}
+          parentId={threadParentId}
           viewer={viewer}
-          onLoadOlder={() => void loadOlder(channel.id)}
-          onEdit={(id, body) => void api.editMessage(id, body)}
-          onDelete={(id) => void api.deleteMessage(id)}
-          // Retries reuse the original key, so a send whose response went missing is
-          // recognised rather than duplicated.
-          onRetry={(clientMsgId) => void retry(channel.id, clientMsgId)}
-          onDiscard={(clientMsgId) => discardPending(channel.id, clientMsgId)}
+          customEmoji={customEmoji}
+          onClose={() => setThreadParentId(null)}
         />
       )}
-
-      {channel.joined && !channel.archivedAt ? (
-        <Composer channel={channel} viewer={viewer} />
-      ) : (
-        <p className="border-t border-neutral-200 p-3 text-sm text-neutral-500">
-          {channel.archivedAt
-            ? 'This channel is archived.'
-            : 'Join this channel to post in it.'}
-        </p>
-      )}
-    </section>
+    </div>
   )
 }

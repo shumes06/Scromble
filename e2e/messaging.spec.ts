@@ -1,4 +1,18 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test, type BrowserContext } from '@playwright/test'
+import {
+  ADMIN,
+  MEMBER,
+  createChannel,
+  deleteVia,
+  editVia,
+  joinChannel,
+  say,
+  sendVia,
+  shownMessages,
+  signIn,
+  unique,
+  waitForLive,
+} from './helpers.js'
 
 /**
  * Phase 3's acceptance criteria, driven through two real browsers.
@@ -7,9 +21,6 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test'
  * (`E2E_BASE_URL`): localhost never drops an idle socket, so a localhost-only pass says
  * nothing about the deployment these tests exist to protect.
  */
-
-const ADMIN = { handle: 'dev-admin', password: 'dev-admin-pw' }
-const MEMBER = { handle: 'dev-member', password: 'dev-member-pw' }
 
 const throughTunnel = !!process.env.E2E_BASE_URL
 
@@ -23,111 +34,6 @@ const throughTunnel = !!process.env.E2E_BASE_URL
  */
 const DROP_DETECTION_MS = 90_000
 
-/**
- * Note what these tests deliberately do NOT do: spoof `CF-Connecting-IP`.
- *
- * The Phase 1 and 2 specs give each test its own client address that way, which is fine
- * against a bare local stack. Through a real tunnel it is worse than useless —
- * Cloudflare owns that header, and refuses any request that already carries one with
- * `error code: 1000` before it ever reaches the app. Nothing here tests rate limiting,
- * so nothing here needs an address of its own.
- */
-
-const unique = (prefix: string) =>
-  `${prefix}-${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`
-
-async function signIn(page: Page, creds: { handle: string; password: string }) {
-  await page.goto('/')
-  await page.getByLabel('Handle').fill(creds.handle)
-  await page.getByLabel('Password', { exact: true }).fill(creds.password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByTestId('signed-in-as')).toBeVisible()
-}
-
-/** The socket has to be up before a fan-out assertion means anything. */
-async function waitForLive(page: Page) {
-  await expect(page.getByTestId('connection')).toHaveAttribute('data-connected', 'true', {
-    timeout: 15_000,
-  })
-}
-
-/**
- * Setup calls go through the page's own `fetch`, not Playwright's request context.
- *
- * The request context runs in Node and resolves hostnames itself, which is a second
- * network path with its own DNS — and one the app never uses. Going through the page
- * means these calls take exactly the route the client takes: same origin, same cookies,
- * same CSRF header, same resolver. The UI paths get their own tests below.
- */
-async function apiCall<T>(
-  page: Page,
-  path: string,
-  init: { method?: string; body?: unknown } = {},
-): Promise<{ status: number; body: T }> {
-  return page.evaluate(
-    async ({ path, method, body }) => {
-      const csrf = document.cookie
-        .split('; ')
-        .find((c) => c.startsWith('scromble_csrf='))
-        ?.slice('scromble_csrf='.length)
-
-      const res = await fetch(path, {
-        method: method ?? 'GET',
-        headers: {
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-          ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        credentials: 'same-origin',
-      })
-      return {
-        status: res.status,
-        body: res.status === 204 ? null : await res.json().catch(() => null),
-      }
-    },
-    { path, method: init.method, body: init.body },
-  ) as Promise<{ status: number; body: T }>
-}
-
-type ChannelBody = { channel: { id: string; slug: string } }
-type MessageBody = { message: { id: string } }
-
-async function createChannel(page: Page, name: string): Promise<{ id: string; slug: string }> {
-  const res = await apiCall<ChannelBody>(page, '/api/channels', {
-    method: 'POST',
-    body: { slug: name, name, kind: 'public' },
-  })
-  expect(res.status, JSON.stringify(res.body)).toBe(201)
-  return { id: res.body.channel.id, slug: res.body.channel.slug }
-}
-
-async function joinChannel(page: Page, id: string) {
-  const res = await apiCall(page, `/api/channels/${id}/join`, { method: 'POST' })
-  expect(res.status).toBe(200)
-}
-
-async function sendVia(page: Page, id: string, body: string) {
-  const res = await apiCall<MessageBody>(page, `/api/channels/${id}/messages`, {
-    method: 'POST',
-    body: { body, clientMsgId: unique('e2e') },
-  })
-  expect(res.status, JSON.stringify(res.body)).toBe(200)
-  return res.body.message
-}
-
-const editVia = (page: Page, id: string, body: string) =>
-  apiCall(page, `/api/messages/${id}`, { method: 'PATCH', body: { body } })
-
-const deleteVia = (page: Page, id: string) =>
-  apiCall(page, `/api/messages/${id}`, { method: 'DELETE' })
-
-async function say(page: Page, text: string) {
-  await page.getByTestId('composer').fill(text)
-  await page.getByTestId('composer').press('Enter')
-}
-
-const shownMessages = (page: Page) =>
-  page.getByTestId('messages').getByTestId('message-body').allInnerTexts()
 
 /**
  * Two people, one channel, one browser each — the phase's headline criterion.

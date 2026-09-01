@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { attachmentSchema, MAX_ATTACHMENTS_PER_MESSAGE } from './attachments.js'
+import { reactionSchema } from './reactions.js'
+import { unfurlSchema } from './unfurls.js'
 
 /**
  * Two ordering numbers, both drawn from one per-channel counter (see the API's
@@ -31,6 +34,27 @@ export const messageSchema = z.object({
   createdAt: z.string(),
   editedAt: z.string().nullable(),
   deletedAt: z.string().nullable(),
+
+  /**
+   * Phase 4 hangs everything off the same row, which is what keeps it free.
+   *
+   * A reaction, a reply, an attachment and an unfurl all change how this message looks,
+   * and all of them re-stamp `rev` — so `WHERE rev > cursor` already carries them and
+   * reconnect-and-backfill needed no second mechanism. There is exactly one way for a
+   * client to learn that anything about a message changed.
+   */
+
+  /** Set on a thread reply, naming the top-level message it answers. */
+  parentId: z.string().uuid().nullable(),
+  /** Whether a reply was also echoed into the channel ("also send to channel"). */
+  alsoSendToChannel: z.boolean(),
+  /** Replies to *this* message. Counted from the rows, never stored. */
+  replyCount: z.number().int().nonnegative(),
+
+  reactions: z.array(reactionSchema),
+  attachments: z.array(attachmentSchema),
+  /** The preview for the first link, once the fetcher has been round. */
+  unfurl: unfurlSchema.nullable(),
 })
 export type Message = z.infer<typeof messageSchema>
 
@@ -44,10 +68,28 @@ export const messageBodySchema = z.string().trim().min(1).max(4000)
 export const clientMsgIdSchema = z.string().trim().min(8).max(64)
 
 export const sendMessageRequestSchema = z.object({
-  body: messageBodySchema,
+  // Empty is allowed only when something is attached: a bare image is a real message.
+  body: z.string().trim().max(4000),
   clientMsgId: clientMsgIdSchema,
+  /** Uploaded first, claimed here. The sender must be the uploader. */
+  attachmentIds: z.array(z.string().uuid()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+  /** Makes this a thread reply. One level only — you cannot reply to a reply. */
+  parentId: z.string().uuid().optional(),
+  /** Slack's "also send to channel". Meaningless without a parent, and refused there. */
+  alsoSendToChannel: z.boolean().optional(),
 })
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>
+
+/** A message has to say something or carry something. */
+export const hasContent = (input: { body: string; attachmentIds?: string[] }): boolean =>
+  input.body.trim().length > 0 || (input.attachmentIds?.length ?? 0) > 0
+
+/** The replies to one message, oldest first. The REST twin of the thread socket events. */
+export const threadResponseSchema = z.object({
+  parent: messageSchema,
+  replies: z.array(messageSchema),
+})
+export type ThreadResponse = z.infer<typeof threadResponseSchema>
 
 export const editMessageRequestSchema = z.object({ body: messageBodySchema })
 export type EditMessageRequest = z.infer<typeof editMessageRequestSchema>

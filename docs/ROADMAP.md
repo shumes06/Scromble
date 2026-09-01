@@ -242,6 +242,68 @@ Channel CRUD, join/leave, message send/edit/delete, in-process WebSocket fan-out
 Threads, reactions, custom emoji upload, file attachments (signed URLs, size cap set below the Cloudflare body limit) with image/video preview, markdown rendering (bold/italic/strike/code/blockquote/lists/links), link unfurling with an SSRF-safe fetcher.
 **Done when:** a threaded reply with an image attachment and three reactions renders correctly for a second user in real time.
 
+> **Notes (Phase 4).** The whole phase rides on one observation: a reaction, a reply, an
+> attachment and a link preview do not change a message's own columns — they change what
+> that message *renders as*. So every one of them re-stamps `rev`, and Phase 3's
+> `WHERE rev > cursor` carries the lot. Phase 4 added no delivery mechanism at all, and
+> there is still exactly one way for a client to learn that anything about a message
+> changed. `touchMessage` is that primitive, and it is about ten lines.
+>
+> Consequences worth naming. Reply counts are counted from the rows, never stored — the
+> same reasoning that keeps unread state on one column. The reactor list travels inside
+> the message rather than behind a second request, because for fifty people it fits and
+> it then survives a cold load. And `mine` is *not* on the wire: a message event is
+> broadcast to a whole channel, so every field in it has to mean the same thing to
+> everyone, and "did you react" does not — each client answers that from the reactor list
+> it already has.
+>
+> Threads are one level deep. A reply takes a `seq` in the channel like anything else and
+> travels in the backfill unconditionally, but the channel's own view filters it out
+> unless the author ticked "also send to channel"; the thread panel is a filter over the
+> same store rather than a second copy of it.
+>
+> **Untrusted bytes on the app's own origin.** Attachments are served from `chat.`, so
+> an uploader who could choose the `Content-Type` could choose to run script there — the
+> very thing Phase 7 goes to such lengths to prevent for member pages. The declared type
+> is therefore ignored: the real one is sniffed from the magic bytes, anything
+> unrecognised becomes `application/octet-stream` with `Content-Disposition: attachment`,
+> and every file response carries `nosniff` and a `default-src 'none'; sandbox` CSP.
+>
+> URLs are signed and expiring rather than sitting behind `requireAuth`, and Phase 7 is
+> why: an iframe with no `allow-same-origin` has no cookies, so an authenticated route
+> would be unreachable from the only place that must embed these. Custom emoji are the
+> exception — unsigned, because they are workspace decoration drawn on every message and
+> an expiring URL would leave an hour-old tab full of broken images.
+>
+> **The unfurler** blocks non-public addresses by resolved IP rather than by hostname,
+> validates *every* address a name resolves to, and hands those same addresses to the
+> connection — so there is no window between the check and the connect for a rebind to
+> land in. Redirects are followed by hand, one hop at a time, each re-validated; an
+> automatic follower checks the URL you gave it and nothing after it, which makes one
+> redirect the entire exploit. IPv4-mapped IPv6 (`::ffff:127.0.0.1`) is unwrapped and
+> checked as IPv4, which is the bypass a prefix-only denylist waves through.
+>
+> Unfurling happens *after* the send, never during it, so a slow site cannot make the
+> chat feel slow. It is fire-and-forget rather than a queue, per the roadmap's standing
+> instruction not to add infrastructure for fifty people; the cost is a lost preview if
+> the process restarts mid-fetch.
+>
+> **Markdown is parsed to a tree and rendered as React elements** — there is no HTML
+> string anywhere, so there is nothing to sanitise and injection is structurally
+> impossible rather than defended against. Link schemes are an allowlist, so
+> `[click](javascript:…)` renders as the text it is.
+>
+> Deviations: the roadmap's `emoji` table is `custom_emoji`, since `emoji.name` sitting
+> next to `reactions.emoji` read as the same thing twice. One unfurl per message, for the
+> first link. Uploads are buffered rather than streamed — 25MB × fifty people is a
+> tolerable worst case, and it is what lets the magic-byte check and the dimension read
+> happen before anything is written.
+>
+> Two things only the tunnel showed. `/files` and `/emoji` were missing from both the
+> Vite dev proxy and the nginx config, so every image silently resolved to `index.html`;
+> and an `<img>` is laid out before its bytes arrive, so an assertion on `naturalWidth`
+> that passes on loopback races over a real network.
+
 ### Phase 5 — DMs, presence, notifications
 1:1 and group DMs, in-memory presence and typing with TTL, unread counts and mention badges, `@user`/`@channel`/`@here` parsing and highlighting, per-channel mute, Web Push, custom status.
 **Done when:** an `@mention` in a muted channel still produces a badge and a push; a killed tab goes offline within the TTL window.

@@ -5,7 +5,7 @@ Docker host, reached over a Cloudflare Tunnel.
 
 Conventions live in [CLAUDE.md](./CLAUDE.md); the plan lives in [docs/ROADMAP.md](./docs/ROADMAP.md).
 
-Phases 0-3 are complete; Phase 4 (rich messages) is next.
+Phases 0-4 are complete; Phase 5 (DMs, presence, notifications) is next.
 
 ## Local development
 
@@ -64,12 +64,48 @@ The socket is only an accelerator. Every event it delivers has a REST route behi
 a cold load — or a session whose socket never connects at all — renders the same
 workspace, just slower.
 
+### Rich messages
+
+Threads are one level deep: a reply hangs off a top-level message and stays out of the
+channel unless its author ticks "also send to channel". Reactions carry the reactor list,
+not just a count, so hovering one tells you who without another request. Attachments are
+uploaded before the message that carries them, capped at 25MB, and previewed inline when
+they are really images or video. Markdown covers bold, italic, strike, code, code blocks,
+blockquotes, lists and links.
+
+None of that needed a delivery mechanism of its own. A reaction, a reply, an attachment
+and a link preview all change how a message *renders*, so each re-stamps its `rev` — and
+the backfill query from Phase 3 carries every one of them. There is still exactly one way
+for a client to learn that anything about a message changed.
+
+Two things follow from serving user-uploaded bytes on the app's own origin. The declared
+content type is ignored — the real one is read from the file's magic bytes, and anything
+unrecognised is handed over as a download rather than rendered — and attachment URLs are
+signed and expiring rather than authenticated, because Phase 7's sandboxed iframe has no
+cookies to authenticate with. Markdown is parsed to a tree and rendered as React
+elements, so there is no HTML string to sanitise.
+
+### The link unfurler
+
+It runs inside your LAN, so it treats every link as an instruction to fetch something on
+the author's behalf from a position they do not have. Non-public addresses are blocked by
+resolved IP rather than by hostname; every address a name resolves to is checked, and
+those same addresses are handed to the connection so there is no gap for a DNS rebind.
+Redirects are followed one hop at a time and re-validated at each — an automatic follower
+would check only the URL you gave it, which makes one redirect the whole exploit. There is
+a timeout, a response size cap, and a limit on hops.
+
+Unfurling happens after the send, so a slow site never makes the chat feel slow. The
+preview arrives moments later as an ordinary message update.
+
 ### Testing it through the tunnel
 
 Localhost never drops an idle socket, so a localhost-only pass proves nothing about
 reconnect behaviour. `./scripts/e2e-tunnel.sh` puts the dev stack behind a Cloudflare
 *quick tunnel* — no account, no DNS record, the same edge the real hostname uses — and
-runs `e2e/messaging.spec.ts` through it. CI runs the same job.
+runs the realtime specs through it. CI runs the same job. Phase 4's spec is in there too:
+the upload cap exists to sit under Cloudflare's request body limit, and only a real edge
+shows whether it does.
 
 Two things only the tunnel shows. Cloudflare owns `CF-Connecting-IP` and rejects any
 request that already carries one, so the Phase 1 and 2 specs — which give each test its
@@ -125,7 +161,10 @@ and everything it ever posted stay put.
 One host, one `docker compose up`. Nothing binds a public port — the tunnel is the only
 way in, which is what lets the API trust `CF-Connecting-IP`.
 
-1. `cp .env.example .env` and set a real `POSTGRES_PASSWORD` and matching `DATABASE_URL`.
+1. `cp .env.example .env`, set a real `POSTGRES_PASSWORD` and matching `DATABASE_URL`, and
+   set `APP_SECRET` to 32+ random bytes (`openssl rand -hex 32`). The API refuses to
+   start in production without it — attachment URLs are signed with it, and a value that
+   changed on every restart would invalidate every link already on someone's screen.
 2. Create the tunnel and both DNS routes on the host:
    ```bash
    cloudflared tunnel create scromble

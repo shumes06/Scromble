@@ -29,6 +29,13 @@
       "when": 1788125102488,
       "tag": "0003_channels_and_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1788290668368,
+      "tag": "0004_rich_messages",
+      "breakpoints": true
     }
   ]
 }

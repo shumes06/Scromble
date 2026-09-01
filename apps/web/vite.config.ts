@@ -26,6 +26,11 @@ export default defineConfig({
     proxy: {
       '/health': apiTarget,
       '/api': apiTarget,
+      // Attachments and custom emoji are served by the API, not by the SPA. Without
+      // these the dev server answers an <img> with index.html and every picture is
+      // silently blank.
+      '/files': apiTarget,
+      '/emoji': apiTarget,
       // No signup. Proxied so dev 404s exactly like nginx does (invariant 1).
       '/signup': apiTarget,
       '/socket.io': { target: apiTarget, ws: true },
@@ -37,6 +42,11 @@ export default defineConfig({
     proxy: {
       '/health': apiTarget,
       '/api': apiTarget,
+      // Attachments and custom emoji are served by the API, not by the SPA. Without
+      // these the dev server answers an <img> with index.html and every picture is
+      // silently blank.
+      '/files': apiTarget,
+      '/emoji': apiTarget,
       // No signup. Proxied so dev 404s exactly like nginx does (invariant 1).
       '/signup': apiTarget,
       '/socket.io': { target: apiTarget, ws: true },

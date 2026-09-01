@@ -28,7 +28,13 @@ import {
   type MessageChanges,
   type MessagePage,
   type SendMessageRequest,
+  type ThreadResponse,
   type UpdateChannelRequest,
+  customEmojiListResponseSchema,
+  threadResponseSchema,
+  uploadResponseSchema,
+  type Attachment,
+  type CustomEmoji,
 } from '@scromble/shared'
 import { z } from 'zod'
 
@@ -225,3 +231,77 @@ export const deleteMessage = (id: string): Promise<Message> =>
   request(`/api/messages/${encodeURIComponent(id)}`, messageResponseSchema, {
     method: 'DELETE',
   }).then((r) => r.message)
+
+
+// --- Threads, reactions and files --------------------------------------------
+
+export const fetchThread = (parentId: string): Promise<ThreadResponse> =>
+  request(`/api/messages/${encodeURIComponent(parentId)}/thread`, threadResponseSchema)
+
+/** Toggles: the same call adds a reaction and takes it back. */
+export const toggleReaction = (messageId: string, emoji: string): Promise<Message> =>
+  request(`/api/messages/${encodeURIComponent(messageId)}/reactions`, messageResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify({ emoji }),
+  }).then((r) => r.message)
+
+/**
+ * Uploaded before the message that carries it, so the send has a real attachment id to
+ * claim and the optimistic copy never shows an image that is still climbing the wire.
+ */
+export async function uploadAttachment(file: File): Promise<Attachment> {
+  const form = new FormData()
+  form.append('file', file)
+
+  const headers = new Headers()
+  const token = csrfToken()
+  if (token) headers.set('X-CSRF-Token', token)
+
+  // No Content-Type: the browser sets it, with the multipart boundary.
+  const res = await fetch('/api/uploads', {
+    method: 'POST',
+    headers,
+    body: form,
+    credentials: 'same-origin',
+  })
+
+  if (!res.ok) {
+    const parsed = apiErrorSchema.safeParse(await res.json().catch(() => null))
+    throw new ApiError(
+      res.status,
+      parsed.success ? parsed.data.error.code : 'unknown',
+      parsed.success ? parsed.data.error.message : `Upload failed: ${res.status}`,
+    )
+  }
+
+  return uploadResponseSchema.parse(await res.json()).attachment
+}
+
+export const fetchCustomEmoji = (): Promise<CustomEmoji[]> =>
+  request('/api/emoji', customEmojiListResponseSchema).then((r) => r.emoji)
+
+export async function uploadCustomEmoji(name: string, file: File): Promise<void> {
+  const form = new FormData()
+  form.append('name', name)
+  form.append('file', file)
+
+  const headers = new Headers()
+  const token = csrfToken()
+  if (token) headers.set('X-CSRF-Token', token)
+
+  const res = await fetch('/api/emoji', {
+    method: 'POST',
+    headers,
+    body: form,
+    credentials: 'same-origin',
+  })
+
+  if (!res.ok) {
+    const parsed = apiErrorSchema.safeParse(await res.json().catch(() => null))
+    throw new ApiError(
+      res.status,
+      parsed.success ? parsed.data.error.code : 'unknown',
+      parsed.success ? parsed.data.error.message : `Upload failed: ${res.status}`,
+    )
+  }
+}

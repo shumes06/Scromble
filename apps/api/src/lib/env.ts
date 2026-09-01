@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 
 const envSchema = z.object({
@@ -11,9 +12,18 @@ const envSchema = z.object({
   APP_VERSION: z.string().default('0.0.0'),
   /** Origin of the `chat.` host. Invite and reset links printed by the CLI use it. */
   APP_BASE_URL: z.string().url().default('http://localhost:5173'),
+
+  /**
+   * Signs attachment URLs. Required in production — see the guard below — and random
+   * per boot otherwise, which only means dev links stop working across a restart.
+   */
+  APP_SECRET: z.string().min(32).optional(),
+
+  /** Where the Storage interface's local implementation keeps files. */
+  UPLOAD_DIR: z.string().default('./uploads'),
 })
 
-export type Env = z.infer<typeof envSchema>
+export type Env = z.infer<typeof envSchema> & { APP_SECRET: string }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const parsed = envSchema.safeParse(source)
@@ -21,5 +31,13 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n')
     throw new Error(`Invalid environment:\n${issues}`)
   }
-  return parsed.data
+
+  const env = parsed.data
+  if (env.NODE_ENV === 'production' && !env.APP_SECRET) {
+    // A random secret would work until the first restart, then silently invalidate
+    // every attachment URL already rendered in someone's client.
+    throw new Error('Invalid environment:\n  APP_SECRET: required in production')
+  }
+
+  return { ...env, APP_SECRET: env.APP_SECRET ?? randomBytes(32).toString('hex') }
 }

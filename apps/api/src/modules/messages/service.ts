@@ -1,12 +1,66 @@
-import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm'
-import type { Message, MessageChanges, MessagePage, SendMessageRequest } from '@scromble/shared'
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import type {
+  Attachment,
+  Message,
+  MessageChanges,
+  MessagePage,
+  Reaction,
+  SendMessageRequest,
+  ThreadResponse,
+} from '@scromble/shared'
+import { hasContent } from '@scromble/shared'
 import type { Db, DbOrTx, Tx } from '../../db/client.js'
-import { channels, messages, users } from '../../db/schema.js'
+import { attachments, channels, messages, users } from '../../db/schema.js'
 import { AppError, notFound } from '../../lib/errors.js'
 import type { EventBus } from '../../lib/eventbus.js'
+import { signedAttachmentPath } from '../../lib/file-urls.js'
 import { requireReadable } from '../channels/service.js'
 import { canPost, type Viewer } from '../channels/policy.js'
 import { messageCreated, messageDeleted, messageUpdated } from './events.js'
+
+/**
+ * Everything Phase 4 hangs off a message is read in the same query as the message.
+ *
+ * Three correlated subqueries instead of three round trips or a join that multiplies
+ * rows: for fifty people and a fifty-message page this is nothing, and it keeps the
+ * message payload a single indivisible thing. Assembling it from separate queries would
+ * make a half-updated message visible between them.
+ */
+
+type ReactorJson = { emoji: string; userId: string; handle: string; displayName: string }
+type AttachmentJson = Omit<Attachment, 'url'>
+type UnfurlJson = Message['unfurl']
+
+const reactionsJson = sql<ReactorJson[]>`(
+  select coalesce(json_agg(json_build_object(
+    'emoji', r.emoji, 'userId', u.id, 'handle', u.handle, 'displayName', u.display_name
+  ) order by r.created_at), '[]'::json)
+  from reactions r join users u on u.id = r.user_id
+  where r.message_id = ${messages.id}
+)`
+
+const attachmentsJson = sql<AttachmentJson[]>`(
+  select coalesce(json_agg(json_build_object(
+    'id', a.id, 'filename', a.filename, 'mime', a.mime,
+    'size', a.size, 'width', a.width, 'height', a.height
+  ) order by a.created_at), '[]'::json)
+  from attachments a where a.message_id = ${messages.id}
+)`
+
+/** Counted, never stored. A counter column would drift from the rows it counts. */
+const replyCount = sql<number>`(
+  select count(*)::int from messages replies
+  where replies.parent_id = ${messages.id} and replies.deleted_at is null
+)`
+
+const unfurlJson = sql<UnfurlJson>`(
+  select json_build_object(
+    'url', un.url, 'title', un.title, 'description', un.description,
+    'imageUrl', un.image_url, 'siteName', un.site_name
+  )
+  from message_unfurls un
+  where un.message_id = ${messages.id} and un.fetched_at is not null
+)`
 
 const columns = {
   id: messages.id,
@@ -18,9 +72,15 @@ const columns = {
   seq: messages.seq,
   rev: messages.rev,
   clientMsgId: messages.clientMsgId,
+  parentId: messages.parentId,
+  alsoSendToChannel: messages.alsoSendToChannel,
   createdAt: messages.createdAt,
   editedAt: messages.editedAt,
   deletedAt: messages.deletedAt,
+  reactions: reactionsJson,
+  attachments: attachmentsJson,
+  replyCount,
+  unfurl: unfurlJson,
 }
 
 const selectMessages = (db: DbOrTx) =>
@@ -29,7 +89,24 @@ const selectMessages = (db: DbOrTx) =>
 /** Inferred from the query rather than restated, so the two cannot drift apart. */
 type MessageSelection = Awaited<ReturnType<typeof selectMessages>>[number]
 
+/** Flat reactor rows become one entry per emoji, in the order the emoji first appeared. */
+function groupReactions(rows: ReactorJson[]): Reaction[] {
+  const byEmoji = new Map<string, Reaction>()
+  for (const row of rows) {
+    const existing = byEmoji.get(row.emoji)
+    const reactor = { userId: row.userId, handle: row.handle, displayName: row.displayName }
+    if (existing) {
+      existing.count++
+      existing.reactors.push(reactor)
+    } else {
+      byEmoji.set(row.emoji, { emoji: row.emoji, count: 1, reactors: [reactor] })
+    }
+  }
+  return [...byEmoji.values()]
+}
+
 function toMessage(row: MessageSelection): Message {
+  const deleted = row.deletedAt !== null
   return {
     id: row.id,
     channelId: row.channelId,
@@ -37,10 +114,19 @@ function toMessage(row: MessageSelection): Message {
     authorHandle: row.authorHandle,
     authorDisplayName: row.authorDisplayName,
     // The row keeps its body; a deleted message just stops serving one.
-    body: row.deletedAt ? null : row.body,
+    body: deleted ? null : row.body,
     seq: row.seq,
     rev: row.rev,
     clientMsgId: row.clientMsgId,
+    parentId: row.parentId,
+    alsoSendToChannel: row.alsoSendToChannel,
+    replyCount: row.replyCount,
+    // A deleted message takes its attachments, reactions and preview with it.
+    reactions: deleted ? [] : groupReactions(row.reactions),
+    attachments: deleted
+      ? []
+      : row.attachments.map((a) => ({ ...a, url: signedAttachmentPath(a.id) })),
+    unfurl: deleted ? null : (row.unfurl ?? null),
     createdAt: row.createdAt.toISOString(),
     editedAt: row.editedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
@@ -57,12 +143,13 @@ async function loadMessage(db: DbOrTx, id: string): Promise<Message | undefined>
   return rows[0] ? toMessage(rows[0]) : undefined
 }
 
+export { loadMessage }
+
 /**
  * Draws the next number from the channel's counter, and — because this is an UPDATE on
  * the channel row — holds that row for the rest of the caller's transaction. Every
  * writer to a channel queues here, so the order numbers are handed out in is the order
- * they become visible in. A reader can therefore never see rev N+1 while N is still in
- * flight, which is the property the whole backfill design rests on. See db/schema.ts.
+ * they become visible in. See db/schema.ts.
  */
 async function nextRev(tx: Tx, channelId: string): Promise<number> {
   const [row] = await tx
@@ -73,6 +160,33 @@ async function nextRev(tx: Tx, channelId: string): Promise<number> {
 
   if (!row) throw notFound('No such channel')
   return row.seq
+}
+
+/**
+ * Re-stamps a message so every client learns it changed, and publishes the update.
+ *
+ * This is the single primitive the whole of Phase 4 is built on. Reactions, unfurls and
+ * reply counts do not touch the message row's own columns at all — they change what the
+ * row *renders as* — so all any of them has to do is say "this changed", and Phase 3's
+ * backfill carries it from there.
+ */
+export async function touchMessage(db: Db, bus: EventBus, messageId: string): Promise<Message> {
+  const updated = await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({ channelId: messages.channelId })
+      .from(messages)
+      .where(eq(messages.id, messageId))
+      .limit(1)
+    if (!existing) throw notFound('No such message')
+
+    const rev = await nextRev(tx, existing.channelId)
+    await tx.update(messages).set({ rev }).where(eq(messages.id, messageId))
+    return loadMessage(tx, messageId)
+  })
+  if (!updated) throw notFound('No such message')
+
+  bus.publish(messageUpdated(updated))
+  return updated
 }
 
 /** Thrown inside the send transaction so the counter bump rolls back with the insert. */
@@ -97,9 +211,59 @@ async function findByClientMsgId(
 }
 
 /**
+ * Threads are one level deep, as they are in Slack. A reply's parent must be a top-level
+ * message in the same channel; replying to a reply is refused rather than quietly
+ * re-parented, because a tree would make "the replies to this message" a recursive
+ * question and every reply count a traversal.
+ */
+async function requireThreadParent(db: Db, channelId: string, parentId: string) {
+  const [parent] = await db
+    .select({
+      id: messages.id,
+      channelId: messages.channelId,
+      parentId: messages.parentId,
+      deletedAt: messages.deletedAt,
+    })
+    .from(messages)
+    .where(eq(messages.id, parentId))
+    .limit(1)
+
+  if (!parent || parent.channelId !== channelId) throw notFound('No such message')
+  if (parent.deletedAt) throw new AppError(409, 'message_deleted', 'That message was deleted')
+  if (parent.parentId) {
+    throw new AppError(409, 'not_a_thread_parent', 'Reply to the message that started the thread')
+  }
+  return parent
+}
+
+/** Only your own unclaimed uploads: an attachment id is not a capability over the file. */
+async function claimableAttachments(
+  db: Db,
+  viewer: Viewer,
+  ids: string[],
+): Promise<string[]> {
+  if (ids.length === 0) return []
+
+  const rows = await db
+    .select({ id: attachments.id })
+    .from(attachments)
+    .where(
+      and(
+        inArray(attachments.id, ids),
+        eq(attachments.uploadedBy, viewer.id),
+        isNull(attachments.messageId),
+      ),
+    )
+
+  if (rows.length !== ids.length) {
+    throw new AppError(400, 'invalid_attachment', 'Those attachments are not available to send')
+  }
+  return rows.map((r) => r.id)
+}
+
+/**
  * Idempotent on `clientMsgId`. A client that sends optimistically, loses its socket and
- * retries gets the same message back rather than a second one — which is the difference
- * between "no duplicates after a reconnect" being a property and being a hope.
+ * retries gets the same message back rather than a second one.
  *
  * The cheap lookup first is only an optimisation; the unique index is what makes it
  * true. When two attempts race, the loser rolls back — including its counter bump, so
@@ -120,11 +284,21 @@ export async function sendMessage(
       facts.archived ? 'This channel is archived' : 'Join the channel before posting',
     )
   }
+  if (!hasContent(input)) {
+    throw new AppError(400, 'invalid_request', 'A message needs text or an attachment')
+  }
+  if (input.alsoSendToChannel && !input.parentId) {
+    throw new AppError(400, 'invalid_request', 'Only a thread reply can also go to the channel')
+  }
 
   const already = await findByClientMsgId(db, row.id, viewer.id, input.clientMsgId)
   if (already) return already
 
+  if (input.parentId) await requireThreadParent(db, row.id, input.parentId)
+  const attachmentIds = await claimableAttachments(db, viewer, input.attachmentIds ?? [])
+
   let created: Message
+  let parentId: string | null = null
   try {
     created = await db.transaction(async (tx) => {
       const seq = await nextRev(tx, row.id)
@@ -137,6 +311,8 @@ export async function sendMessage(
           seq,
           rev: seq,
           clientMsgId: input.clientMsgId,
+          parentId: input.parentId ?? null,
+          alsoSendToChannel: input.alsoSendToChannel ?? false,
         })
         .onConflictDoNothing({
           target: [messages.channelId, messages.authorId, messages.clientMsgId],
@@ -144,6 +320,23 @@ export async function sendMessage(
         .returning({ id: messages.id })
 
       if (!inserted) throw DUPLICATE_SEND
+
+      if (attachmentIds.length > 0) {
+        await tx
+          .update(attachments)
+          .set({ messageId: inserted.id })
+          .where(and(inArray(attachments.id, attachmentIds), isNull(attachments.messageId)))
+      }
+
+      // The parent's reply count just changed, so it has to be re-sent too. Its new
+      // number comes from the same counter under the same lock, so the reply and the
+      // updated parent stay in order for anyone following along.
+      if (input.parentId) {
+        const parentRev = await nextRev(tx, row.id)
+        await tx.update(messages).set({ rev: parentRev }).where(eq(messages.id, input.parentId))
+        parentId = input.parentId
+      }
+
       const message = await loadMessage(tx, inserted.id)
       if (!message) throw new Error('message insert returned no row')
       return message
@@ -156,6 +349,10 @@ export async function sendMessage(
   }
 
   bus.publish(messageCreated(created))
+  if (parentId) {
+    const parent = await loadMessage(db, parentId)
+    if (parent) bus.publish(messageUpdated(parent))
+  }
   return created
 }
 
@@ -216,11 +413,21 @@ export async function deleteMessage(
   const deleted = await db.transaction(async (tx) => {
     const rev = await nextRev(tx, message.channelId)
     await tx.update(messages).set({ deletedAt: new Date(), rev }).where(eq(messages.id, messageId))
+
+    // A deleted reply changes its parent's count, so the parent is re-sent as well.
+    if (message.parentId) {
+      const parentRev = await nextRev(tx, message.channelId)
+      await tx.update(messages).set({ rev: parentRev }).where(eq(messages.id, message.parentId))
+    }
     return loadMessage(tx, messageId)
   })
   if (!deleted) throw new Error('message delete returned no row')
 
   bus.publish(messageDeleted(deleted))
+  if (message.parentId) {
+    const parent = await loadMessage(db, message.parentId)
+    if (parent) bus.publish(messageUpdated(parent))
+  }
   return deleted
 }
 
@@ -236,9 +443,12 @@ async function currentRev(db: Db, channelId: string): Promise<number> {
 }
 
 /**
- * Scrollback: the newest `limit` messages older than `before`, handed back oldest-first
- * so the client can prepend a page without reversing it.
+ * The channel itself: top-level messages, plus the thread replies whose authors asked
+ * for the echo. A reply that was not echoed still has a `seq` and still travels in the
+ * backfill — it simply belongs to its thread rather than to the channel.
  */
+const inChannelView = or(isNull(messages.parentId), eq(messages.alsoSendToChannel, true))
+
 export async function listMessages(
   db: Db,
   viewer: Viewer,
@@ -250,8 +460,8 @@ export async function listMessages(
 
   const where =
     opts.before === undefined
-      ? eq(messages.channelId, row.id)
-      : and(eq(messages.channelId, row.id), lt(messages.seq, opts.before))
+      ? and(eq(messages.channelId, row.id), inChannelView)
+      : and(eq(messages.channelId, row.id), inChannelView, lt(messages.seq, opts.before))
 
   // One extra row is how we know whether there is another page, without a count(*).
   const rows = await selectMessages(db)
@@ -267,14 +477,17 @@ export async function listMessages(
 
 /**
  * Backfill: everything that has happened in this channel above `since` — new messages,
- * edits and deletions alike, because all three re-stamp `rev`. This is the REST twin of
- * every message socket event, and the whole of what a reconnecting client has to do.
+ * edits, deletions, and now reactions, replies and unfurls too, because every one of
+ * those re-stamps `rev`. This is the REST twin of every message socket event.
  *
- * The returned `latestRev` is deliberately conservative. It is the larger of the counter
- * read before the query and the last row actually returned, and never more: both are at
- * most the true current value, and everything at or below it has been handed over. A
- * client that resumes from it may be re-sent something it has (its upsert absorbs that);
- * a client that resumed from anything higher could skip a change and never learn it did.
+ * Unlike the channel view this includes thread replies unconditionally: a client needs
+ * them for any thread it has open, and it is the client that decides where each message
+ * belongs on screen.
+ *
+ * The returned `latestRev` is deliberately conservative — the larger of the counter read
+ * before the query and the last row actually returned, and never more. A client that
+ * resumes from it may be re-sent something it has (its upsert absorbs that); a client
+ * that resumed from anything higher could skip a change and never learn it did.
  */
 export async function listChanges(
   db: Db,
@@ -299,4 +512,22 @@ export async function listChanges(
     hasMore,
     latestRev: hasMore ? lastRev : Math.max(counterBefore, lastRev),
   }
+}
+
+/** One thread, oldest first. The REST twin of the events a client sees while it is open. */
+export async function listThread(
+  db: Db,
+  viewer: Viewer,
+  parentId: string,
+): Promise<ThreadResponse> {
+  const parent = await loadMessage(db, parentId)
+  if (!parent) throw notFound('No such message')
+  await requireReadable(db, viewer, parent.channelId)
+  if (parent.parentId) throw notFound('No such message')
+
+  const rows = await selectMessages(db)
+    .where(eq(messages.parentId, parentId))
+    .orderBy(asc(messages.seq))
+
+  return { parent, replies: rows.map(toMessage) }
 }
