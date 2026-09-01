@@ -19,6 +19,15 @@ const ADMIN = { handle: 'dev-admin', password: 'dev-admin-pw' }
 const unique = (prefix: string) =>
   `${prefix}${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`
 
+/**
+ * Phase 3 moved the admin controls into a disclosure in the workspace header — the
+ * screen is a chat client now, not a single stacked panel. Same controls, one click
+ * further in.
+ */
+async function openAdmin(page: Page) {
+  await page.getByTestId('admin-toggle').click()
+}
+
 async function signIn(page: Page, handle: string, password: string) {
   await page.goto('/')
   await page.getByLabel('Handle').fill(handle)
@@ -35,6 +44,7 @@ test.describe('the invite chain', () => {
     browser,
   }) => {
     await signIn(page, ADMIN.handle, ADMIN.password)
+    await openAdmin(page)
 
     await page.getByRole('button', { name: 'Create member invite' }).click()
     const url = await page.getByTestId('issued-url').innerText()
@@ -79,6 +89,7 @@ test.describe('an admin resets a member password', () => {
   }) => {
     // Make a member to reset, via the real invite flow.
     await signIn(page, ADMIN.handle, ADMIN.password)
+    await openAdmin(page)
     await page.getByRole('button', { name: 'Create member invite' }).click()
     const inviteUrl = await page.getByTestId('issued-url').innerText()
 
@@ -98,6 +109,7 @@ test.describe('an admin resets a member password', () => {
 
     // The admin resets them.
     await page.reload()
+    await openAdmin(page)
     await page.getByLabel('Member handle').fill(handle)
     await page.getByRole('button', { name: 'Reset password' }).click()
     const resetUrl = await page.getByTestId('issued-url').innerText()
@@ -136,6 +148,7 @@ test.describe('self-service password change', () => {
 
   test('needs the current password', async ({ page, browser }) => {
     await signIn(page, ADMIN.handle, ADMIN.password)
+    await openAdmin(page)
     await page.getByRole('button', { name: 'Create member invite' }).click()
     const inviteUrl = await page.getByTestId('issued-url').innerText()
 

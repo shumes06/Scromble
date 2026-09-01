@@ -1,0 +1,63 @@
+import type { ChannelKind, ChannelMemberRole, Role } from '@scromble/shared'
+import { atLeast } from '../../lib/roles.js'
+
+export type Viewer = { id: string; role: Role }
+
+/** Everything the rules below need to know about one channel, from one viewer's angle. */
+export type ChannelFacts = {
+  id: string
+  kind: ChannelKind
+  archived: boolean
+  /** The viewer's own membership row, or null if they are not in the channel. */
+  membership: ChannelMemberRole | null
+}
+
+const isOpen = (kind: ChannelKind): boolean => kind === 'public'
+
+/**
+ * Public channels are readable by the whole workspace whether or not you have joined —
+ * that is what makes them public. Everything else is readable only from the inside, and
+ * a caller who fails this must be told 404 rather than 403: a private channel's
+ * existence is part of what is private.
+ */
+export function canRead(_viewer: Viewer, facts: ChannelFacts): boolean {
+  return isOpen(facts.kind) || facts.membership !== null
+}
+
+/** Joining is self-service for public channels only; private ones add you (see below). */
+export function canJoin(_viewer: Viewer, facts: ChannelFacts): boolean {
+  return isOpen(facts.kind) && !facts.archived && facts.membership === null
+}
+
+export function canLeave(_viewer: Viewer, facts: ChannelFacts): boolean {
+  return facts.membership !== null
+}
+
+/**
+ * Reading a public channel is not the same as talking in it: posting takes membership,
+ * so "who is in this room" stays a real answer. An archive is read-only for everyone.
+ */
+export function canPost(viewer: Viewer, facts: ChannelFacts): boolean {
+  return canRead(viewer, facts) && facts.membership !== null && !facts.archived
+}
+
+/**
+ * Rename, re-topic, archive, and adding someone to a private channel.
+ *
+ * Workspace admins are included so that a channel whose owner has left is not stranded
+ * forever. Phase 8 owns moderation proper; this is the smallest thing that keeps the
+ * phase's own CRUD from having a dead end in it.
+ */
+export function canAdminister(viewer: Viewer, facts: ChannelFacts): boolean {
+  return facts.membership === 'owner' || atLeast(viewer.role, 'admin')
+}
+
+/**
+ * Private channels have no invite tokens of their own: someone already inside adds you.
+ * Public channels have nothing to add anyone to — you join them yourself.
+ */
+export function canAddMember(viewer: Viewer, facts: ChannelFacts): boolean {
+  if (facts.archived) return false
+  if (isOpen(facts.kind)) return false
+  return facts.membership !== null || atLeast(viewer.role, 'admin')
+}

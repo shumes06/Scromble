@@ -5,10 +5,14 @@ import { registerClientIp } from './lib/client-ip.js'
 import { registerErrorHandler } from './lib/errors.js'
 import { loggerOptions } from './lib/logger.js'
 import { RateLimiter } from './lib/rate-limit.js'
+import { InProcessEventBus, type EventBus } from './lib/eventbus.js'
 import { accountsRoutes } from './modules/accounts/route.js'
 import { adminRoutes } from './modules/admin/route.js'
 import { authRoutes } from './modules/auth/route.js'
+import { channelRoutes } from './modules/channels/route.js'
 import { healthRoutes } from './modules/health/route.js'
+import { messageRoutes } from './modules/messages/route.js'
+import { attachGateway, type Gateway } from './modules/realtime/gateway.js'
 import type { Env } from './lib/env.js'
 
 /** Ten bad passwords from one client IP, then a fifteen-minute cool-off. */
@@ -20,6 +24,9 @@ declare module 'fastify' {
   interface FastifyInstance {
     db: Db
     loginLimiter: RateLimiter
+    /** Services publish here; only the realtime gateway turns events into sockets. */
+    bus: EventBus
+    gateway: Gateway
   }
 }
 
@@ -35,10 +42,23 @@ export function buildApp(env: Env): FastifyInstance {
   const sweep = setInterval(() => loginLimiter.sweep(), LIMITER_SWEEP_MS)
   sweep.unref()
 
+  const bus = new InProcessEventBus((err) => app.log.error({ err }, 'event subscriber failed'))
+
   app.decorate('db', db)
   app.decorate('loginLimiter', loginLimiter)
+  app.decorate('bus', bus)
   app.decorateRequest('user', null)
   app.decorateRequest('session', null)
+
+  const gateway = attachGateway(app, { db, bus, allowedOrigin: new URL(env.APP_BASE_URL).origin })
+  app.decorate('gateway', gateway)
+
+  // preClose, not onClose: it runs before the server stops accepting, and Fastify will
+  // otherwise wait for the very long-poll requests this is what tears down.
+  app.addHook('preClose', async () => {
+    await gateway.close()
+  })
+
   app.addHook('onClose', async () => {
     clearInterval(sweep)
     await sql.end()
@@ -52,6 +72,8 @@ export function buildApp(env: Env): FastifyInstance {
   authRoutes(app)
   adminRoutes(app)
   accountsRoutes(app, { baseUrl: env.APP_BASE_URL })
+  channelRoutes(app)
+  messageRoutes(app)
 
   return app
 }

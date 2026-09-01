@@ -2,6 +2,10 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "types": ["node"],
+    // Playwright specs run snippets inside the page via page.evaluate, so this project
+    // genuinely spans both worlds. The API and the shared package keep the Node-only
+    // lib from tsconfig.base.json.
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "noEmit": true
   },
   "include": ["e2e", "playwright.config.ts", "vitest.config.ts", "eslint.config.js"]

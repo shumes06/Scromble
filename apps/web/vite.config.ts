@@ -4,6 +4,17 @@ import tailwind from '@tailwindcss/vite'
 
 const apiTarget = process.env.VITE_API_TARGET ?? 'http://localhost:3000'
 
+/**
+ * Vite refuses a Host header it does not recognise. `scripts/e2e-tunnel.sh` puts the
+ * dev server behind a Cloudflare quick tunnel, which arrives with its own hostname —
+ * naming it here is what lets the realtime tests run through the real edge. Empty in
+ * ordinary development, and irrelevant in production, where nginx serves the build.
+ */
+const allowedHosts = (process.env.VITE_ALLOWED_HOSTS ?? '')
+  .split(',')
+  .map((host) => host.trim())
+  .filter(Boolean)
+
 // Mirrors infra/nginx/chat.conf. The app and the API share one origin so that session
 // cookies stay scoped to the `chat.` host (security invariant 6).
 export default defineConfig({
@@ -11,6 +22,7 @@ export default defineConfig({
   server: {
     host: true,
     port: 5173,
+    allowedHosts,
     proxy: {
       '/health': apiTarget,
       '/api': apiTarget,

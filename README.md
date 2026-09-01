@@ -5,7 +5,7 @@ Docker host, reached over a Cloudflare Tunnel.
 
 Conventions live in [CLAUDE.md](./CLAUDE.md); the plan lives in [docs/ROADMAP.md](./docs/ROADMAP.md).
 
-Phases 0-2 are complete; Phase 3 (messaging) is next.
+Phases 0-3 are complete; Phase 4 (rich messages) is next.
 
 ## Local development
 
@@ -30,9 +30,52 @@ from the Phase 2 CLI and admin invites.
 | `pnpm dev` | api + web in watch mode |
 | `pnpm test` | Vitest across all packages |
 | `pnpm e2e` | Playwright against the local stack, or `E2E_BASE_URL` if set |
+| `./scripts/e2e-tunnel.sh` | the realtime spec through a real Cloudflare tunnel |
 | `pnpm lint` | ESLint + `tsc --noEmit` everywhere |
 | `pnpm db:migrate` | apply migrations |
 | `pnpm db:seed` | dev fixture data |
+
+## Messaging
+
+Channels are public or private. Public ones are readable by everyone and joined at will;
+private ones are invisible from outside, and someone already inside adds you by handle.
+Posting takes membership either way, so "who is in this room" stays a real answer.
+Channels are archived, never deleted — archiving closes a channel for writing and leaves
+every message in it readable.
+
+Messages are soft-deleted, edited in place, and sent optimistically against a
+client-generated idempotency key, so a send retried after a dropped socket comes back as
+the same message rather than a second one.
+
+### How a client never misses a message
+
+Each channel owns a counter, and every write draws the next number from it inside its own
+transaction — which holds the channel row, so numbers come out in the order they commit
+in. Each message carries two of them: `seq`, its position, fixed at insert; and `rev`, its
+last-changed stamp, re-drawn on every edit and delete.
+
+That makes catching up one question. `GET /api/channels/:ref/changes?since=<rev>` returns
+every message created, edited or deleted above that point, and it is the REST twin of all
+three message socket events — the client feeds both into the same upsert-by-id. Because
+the counter is dense, a client can tell a gap from a lull exactly, and asks for the
+difference instead of hoping.
+
+The socket is only an accelerator. Every event it delivers has a REST route behind it, so
+a cold load — or a session whose socket never connects at all — renders the same
+workspace, just slower.
+
+### Testing it through the tunnel
+
+Localhost never drops an idle socket, so a localhost-only pass proves nothing about
+reconnect behaviour. `./scripts/e2e-tunnel.sh` puts the dev stack behind a Cloudflare
+*quick tunnel* — no account, no DNS record, the same edge the real hostname uses — and
+runs `e2e/messaging.spec.ts` through it. CI runs the same job.
+
+Two things only the tunnel shows. Cloudflare owns `CF-Connecting-IP` and rejects any
+request that already carries one, so the Phase 1 and 2 specs — which give each test its
+own address that way — can only run against the local stack. And on loopback nothing
+tears an established socket down, so a client takes about 45 seconds to notice it is
+alone, where through the edge it notices at once.
 
 ## Accounts
 

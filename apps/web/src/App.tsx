@@ -1,4 +1,6 @@
+import { usePath } from './lib/route.js'
 import { LoginForm } from './features/auth/LoginForm.js'
+import { Workspace } from './features/messages/Workspace.js'
 import { SignedIn } from './features/auth/SignedIn.js'
 import { useSession } from './features/auth/useSession.js'
 import { AdminPanel } from './features/accounts/AdminPanel.js'
@@ -7,8 +9,8 @@ import { ClaimInvite } from './features/accounts/ClaimInvite.js'
 import { SetPassword } from './features/accounts/SetPassword.js'
 
 /**
- * Two token-bearing paths and everything else. A real router arrives with Phase 3's
- * channels; until then a path match is the whole of it.
+ * Two token-bearing paths, both of which have to work before there is a session to
+ * speak of, so they are matched before anything else is asked.
  */
 function tokenRoute(pathname: string): { kind: 'invite' | 'set-password'; token: string } | null {
   const invite = /^\/invite\/(.+)$/.exec(pathname)
@@ -30,7 +32,8 @@ function Shell({ children }: { children: React.ReactNode }) {
 }
 
 export function App() {
-  const route = tokenRoute(window.location.pathname)
+  const path = usePath()
+  const route = tokenRoute(path)
   const session = useSession()
 
   if (route) {
@@ -75,20 +78,35 @@ export function App() {
   }
 
   return (
-    <Shell>
-      <SignedIn user={user} />
-      {user.role === 'admin' && <AdminPanel />}
-      <details>
-        <summary
-          data-testid="change-password-toggle"
-          className="cursor-pointer text-sm text-neutral-600"
-        >
-          Change your password
-        </summary>
-        <div className="pt-3">
-          <ChangePassword notice={null} />
-        </div>
-      </details>
-    </Shell>
+    <div className="flex h-screen flex-col">
+      <div className="flex items-center gap-4 border-b border-neutral-200 px-3 py-2">
+        <SignedIn user={user} />
+        {user.role === 'admin' && (
+          <details className="text-sm">
+            <summary data-testid="admin-toggle" className="cursor-pointer text-neutral-600">
+              Admin
+            </summary>
+            <div className="absolute z-10 mt-2 w-96 rounded border border-neutral-200 bg-white p-3 shadow">
+              <AdminPanel />
+            </div>
+          </details>
+        )}
+        <details className="text-sm">
+          <summary
+            data-testid="change-password-toggle"
+            className="cursor-pointer text-neutral-600"
+          >
+            Change your password
+          </summary>
+          <div className="absolute z-10 mt-2 w-96 rounded border border-neutral-200 bg-white p-3 shadow">
+            <ChangePassword notice={null} />
+          </div>
+        </details>
+      </div>
+
+      <div className="min-h-0 flex-1">
+        <Workspace viewer={user} />
+      </div>
+    </div>
   )
 }

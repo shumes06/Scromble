@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import type { SessionUser } from '@scromble/shared'
 import type { Db, DbOrTx } from '../../db/client.js'
 import { sessions, users, type UserRow } from '../../db/schema.js'
@@ -89,4 +89,29 @@ export async function revokeAllSessions(
     .update(sessions)
     .set({ revokedAt: new Date() })
     .where(and(...conditions))
+}
+
+/**
+ * Which of these sessions are still usable right now. The realtime gateway asks
+ * periodically: a socket authenticated at connect time would otherwise keep streaming
+ * long after an admin reset revoked the session behind it, quietly undoing the
+ * "consuming a reset invalidates every session" guarantee Phase 2 relies on.
+ */
+export async function liveSessionIds(db: Db, ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set()
+
+  const rows = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(
+      and(
+        inArray(sessions.id, ids),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, new Date()),
+        isNull(users.deactivatedAt),
+      ),
+    )
+
+  return new Set(rows.map((r) => r.id))
 }

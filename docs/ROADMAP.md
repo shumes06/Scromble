@@ -181,6 +181,63 @@ There is deliberately **no** `/forgot-password` route and no email in the system
 Channel CRUD, join/leave, message send/edit/delete, in-process WebSocket fan-out behind the `EventBus` interface, heartbeats, optimistic send with client-generated idempotency key, cursor pagination on scrollback, reconnect-and-backfill.
 **Done when:** two browsers in the same channel see each other's messages in under a second; a client whose socket is dropped mid-conversation reconnects with no gaps and no duplicates. Test this against the tunnel, not just localhost — localhost never drops idle sockets.
 
+> **Notes (Phase 3).** The ordering design is the whole phase, so it is written down here.
+>
+> Every channel owns a counter column, `channels.seq_counter`, and every write bumps it
+> with an `UPDATE ... RETURNING` inside its own transaction. That takes the channel row
+> lock, so writers to one channel queue: the order numbers are handed out in is the order
+> they commit in, and a reader can never see number N+1 while N is still invisible. A
+> `bigserial` gives neither property — sequences hand out numbers before commit and do
+> not roll back — and either failure makes a cursor-following client skip a message and
+> never learn it did.
+>
+> Each message carries two numbers from that one counter. `seq` is its position, set once
+> and never touched, used for ordering and scrollback. `rev` is its last-changed stamp,
+> re-allocated on every edit and delete, so `WHERE rev > cursor` answers "everything that
+> has happened since" — new messages, edits and deletions together. That single query is
+> the whole of reconnect-and-backfill, and it is the REST twin of all three message
+> socket events. Because the counter is dense, the client can detect a gap exactly
+> (`rev === cursor + 1`) instead of guessing from timing, and it backfills when that test
+> fails rather than hoping.
+>
+> Additions this section did not name: adding a member to a private channel by handle
+> (without it a private channel is a room of one, and there is no invite flow for
+> channels); archive as the only delete a channel has, since history has to survive;
+> workspace admins allowed to administer a channel, so one whose owner has left is not
+> stranded; and a periodic re-check of every live socket's session, because a socket
+> authenticated once at connect would otherwise keep streaming after an admin reset
+> revoked it, quietly undoing Phase 2's guarantee. The socket handshake also checks
+> `Origin` — from Phase 7 the `pages.` host is *same-site* with `chat.`, so SameSite stops
+> separating them, and a WebSocket handshake is not a CORS request.
+>
+> `channel_members.last_read_message_id` exists from the start but nothing reads it yet;
+> Phase 5 does. It is in the table from the moment the table exists so that nothing is
+> ever tempted to answer unread with a counter column.
+>
+> **Two things the tunnel taught us that localhost could not.**
+>
+> First, Cloudflare owns `CF-Connecting-IP` and refuses any request that already carries
+> one — `error code: 1000`, before the app is ever reached. The Phase 1 and 2 specs give
+> each test its own client address by setting that header, which is fine against a bare
+> local stack and impossible through a real edge. Those specs therefore keep their
+> coverage on the local stack; `e2e/messaging.spec.ts` sets no such header and is the spec
+> that runs through the tunnel. Anything testing rate limiting has to stay local.
+>
+> Second, on loopback nothing tears an established socket down, so a client only learns
+> it is alone when the heartbeat goes unanswered — about 45s. Through the tunnel the same
+> test reconnects in seconds, because the drop is real. The localhost run is not a weaker
+> version of the tunnel run; it is exercising a different path.
+>
+> `scripts/e2e-tunnel.sh` provisions a Cloudflare *quick tunnel* (no account, no DNS
+> record, same edge) and runs the realtime spec through it; CI does the same. It resolves
+> the tunnel's hostname against a public resolver and pins it for curl and the browser,
+> because plenty of networks — including the one this was written on — do not resolve
+> `*.trycloudflare.com` at all. Point `E2E_BASE_URL` at a provisioned `chat.` host instead
+> once there is one; the spec is identical either way.
+>
+> This also closes Phase 0's outstanding deviation: the Cloudflare hop itself is now
+> exercised, including WebSocket upgrade, fan-out and reconnect.
+
 ### Phase 4 — Rich messages
 Threads, reactions, custom emoji upload, file attachments (signed URLs, size cap set below the Cloudflare body limit) with image/video preview, markdown rendering (bold/italic/strike/code/blockquote/lists/links), link unfurling with an SSRF-safe fetcher.
 **Done when:** a threaded reply with an image attachment and three reactions renders correctly for a second user in real time.

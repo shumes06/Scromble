@@ -57,6 +57,58 @@ jobs:
           path: playwright-report/
           retention-days: 7
 
+  # The roadmap is explicit that this cannot be skipped: WebSockets survive the tunnel
+  # but idle connections do not, and localhost never drops an idle socket. A suite that
+  # only ever runs against loopback is blind to the entire bug class this deployment
+  # guarantees, so the realtime spec runs through a real Cloudflare edge here.
+  #
+  # A quick tunnel needs no account and no DNS record — it is the same edge the real
+  # `chat.` hostname would use, on a throwaway name.
+  realtime-through-the-tunnel:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: scromble
+          POSTGRES_PASSWORD: scromble
+          POSTGRES_DB: scromble
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+
+      - name: Install cloudflared
+        run: |
+          curl -fsSL -o cloudflared \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x cloudflared
+          sudo mv cloudflared /usr/local/bin/
+
+      - run: ./scripts/e2e-tunnel.sh
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-tunnel
+          path: playwright-report/
+          retention-days: 7
+
   # The stack has to actually build; a compose file that only parses is not a deployment.
   build-images:
     runs-on: ubuntu-latest

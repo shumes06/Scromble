@@ -24,6 +24,17 @@ export default defineConfig({
   use: {
     baseURL,
     trace: 'on-first-retry',
+    /**
+     * `scripts/e2e-tunnel.sh` sets this to `MAP <host> <ip>` after resolving the
+     * tunnel's hostname itself. Chromium ships its own resolver, and on networks that
+     * answer slowly for a just-created name it reports ERR_NAME_NOT_RESOLVED while
+     * everything else on the machine resolves it fine. Pinning the address changes
+     * nothing about the request — same hostname, same SNI, same edge — it only stops
+     * the browser's DNS being the flakiest part of the test.
+     */
+    launchOptions: process.env.E2E_HOST_RESOLVER_RULES
+      ? { args: [`--host-resolver-rules=${process.env.E2E_HOST_RESOLVER_RULES}`] }
+      : {},
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: usingLocalStack

@@ -1,13 +1,22 @@
 import {
   apiErrorSchema,
+  channelListResponseSchema,
+  channelMemberListResponseSchema,
+  channelResponseSchema,
   createInviteResponseSchema,
   healthResponseSchema,
   inviteListResponseSchema,
   issuedResetResponseSchema,
   loginResponseSchema,
   meResponseSchema,
+  messageChangesSchema,
+  messagePageSchema,
+  messageResponseSchema,
   type ChangePasswordRequest,
+  type Channel,
+  type ChannelMember,
   type ClaimInviteRequest,
+  type CreateChannelRequest,
   type CreateInviteResponse,
   type HealthResponse,
   type InviteSummary,
@@ -15,6 +24,11 @@ import {
   type LoginRequest,
   type LoginResponse,
   type MeResponse,
+  type Message,
+  type MessageChanges,
+  type MessagePage,
+  type SendMessageRequest,
+  type UpdateChannelRequest,
 } from '@scromble/shared'
 import { z } from 'zod'
 
@@ -127,3 +141,87 @@ export const deactivateMember = (handle: string): Promise<void> =>
   request(`/api/admin/users/${encodeURIComponent(handle)}/deactivate`, empty, {
     method: 'POST',
   }).then(() => undefined)
+
+// --- Channels ----------------------------------------------------------------
+
+export const fetchChannels = (): Promise<Channel[]> =>
+  request('/api/channels', channelListResponseSchema).then((r) => r.channels)
+
+export const fetchChannel = (ref: string): Promise<Channel> =>
+  request(`/api/channels/${encodeURIComponent(ref)}`, channelResponseSchema).then((r) => r.channel)
+
+export const createChannel = (body: CreateChannelRequest): Promise<Channel> =>
+  request('/api/channels', channelResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }).then((r) => r.channel)
+
+export const updateChannel = (ref: string, body: UpdateChannelRequest): Promise<Channel> =>
+  request(`/api/channels/${encodeURIComponent(ref)}`, channelResponseSchema, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  }).then((r) => r.channel)
+
+export const archiveChannel = (ref: string): Promise<Channel> =>
+  request(`/api/channels/${encodeURIComponent(ref)}/archive`, channelResponseSchema, {
+    method: 'POST',
+  }).then((r) => r.channel)
+
+export const joinChannel = (ref: string): Promise<Channel> =>
+  request(`/api/channels/${encodeURIComponent(ref)}/join`, channelResponseSchema, {
+    method: 'POST',
+  }).then((r) => r.channel)
+
+export const leaveChannel = (ref: string): Promise<void> =>
+  request(`/api/channels/${encodeURIComponent(ref)}/leave`, empty, { method: 'POST' }).then(
+    () => undefined,
+  )
+
+export const fetchChannelMembers = (ref: string): Promise<ChannelMember[]> =>
+  request(`/api/channels/${encodeURIComponent(ref)}/members`, channelMemberListResponseSchema).then(
+    (r) => r.members,
+  )
+
+export const addChannelMember = (ref: string, handle: string): Promise<ChannelMember[]> =>
+  request(`/api/channels/${encodeURIComponent(ref)}/members`, channelMemberListResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify({ handle }),
+  }).then((r) => r.members)
+
+// --- Messages ----------------------------------------------------------------
+
+/** Cold load, and paging further back. Works with no socket at all — that is the point. */
+export const fetchMessages = (
+  ref: string,
+  opts: { before?: number; limit?: number } = {},
+): Promise<MessagePage> => {
+  const query = new URLSearchParams()
+  if (opts.before !== undefined) query.set('before', String(opts.before))
+  if (opts.limit !== undefined) query.set('limit', String(opts.limit))
+  const suffix = query.size > 0 ? `?${query}` : ''
+  return request(`/api/channels/${encodeURIComponent(ref)}/messages${suffix}`, messagePageSchema)
+}
+
+/** The REST twin of every message event: everything that changed above `since`. */
+export const fetchChanges = (ref: string, since: number, limit?: number): Promise<MessageChanges> => {
+  const query = new URLSearchParams({ since: String(since) })
+  if (limit !== undefined) query.set('limit', String(limit))
+  return request(`/api/channels/${encodeURIComponent(ref)}/changes?${query}`, messageChangesSchema)
+}
+
+export const sendMessage = (ref: string, body: SendMessageRequest): Promise<Message> =>
+  request(`/api/channels/${encodeURIComponent(ref)}/messages`, messageResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }).then((r) => r.message)
+
+export const editMessage = (id: string, body: string): Promise<Message> =>
+  request(`/api/messages/${encodeURIComponent(id)}`, messageResponseSchema, {
+    method: 'PATCH',
+    body: JSON.stringify({ body }),
+  }).then((r) => r.message)
+
+export const deleteMessage = (id: string): Promise<Message> =>
+  request(`/api/messages/${encodeURIComponent(id)}`, messageResponseSchema, {
+    method: 'DELETE',
+  }).then((r) => r.message)

@@ -1,9 +1,11 @@
 import {
+  bigint,
   boolean,
   index,
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -141,3 +143,110 @@ export const auditLog = pgTable(
 export type InviteRow = typeof invites.$inferSelect
 export type ResetTokenRow = typeof resetTokens.$inferSelect
 export type AuditRow = typeof auditLog.$inferSelect
+
+// --- Phase 3: channels and messages ------------------------------------------
+
+export const channelKind = pgEnum('channel_kind', ['public', 'private', 'dm', 'group_dm'])
+export const channelMemberRole = pgEnum('channel_member_role', ['owner', 'member'])
+
+/**
+ * `seq_counter` is the ordering allocator for everything in the channel, and the reason
+ * reconnect-and-backfill can be exact rather than approximate.
+ *
+ * A write does `UPDATE channels SET seq_counter = seq_counter + 1 ... RETURNING` inside
+ * its own transaction, so the row lock serialises writers to one channel: a second
+ * writer cannot draw a number until the first has committed. Allocation order therefore
+ * equals commit order, and a reader can never see number N+1 while N is still invisible.
+ *
+ * A `bigserial` would not do this. Sequences hand out numbers before commit and do not
+ * roll back, so two concurrent inserts routinely become visible out of order and an
+ * aborted one leaves a permanent hole — either of which makes a cursor-following client
+ * skip a message and never learn it did. Serialising writes per channel costs a row
+ * lock held for one round trip, which for fifty people is nothing.
+ *
+ * Archived, never deleted: channels hold shared history (CLAUDE.md).
+ */
+export const channels = pgTable(
+  'channels',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    topic: text('topic'),
+    description: text('description'),
+    kind: channelKind('kind').notNull().default('public'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    seqCounter: bigint('seq_counter', { mode: 'number' }).notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('channels_slug_lower_idx').on(sql`lower(${t.slug})`)],
+)
+
+/**
+ * `seq` is position, allocated once. `rev` is last-changed, re-allocated on every edit
+ * and delete. Both come from the channel's counter, so `WHERE rev > $cursor` returns
+ * new messages, edits and deletions in one ordered answer — see packages/shared.
+ *
+ * `client_msg_id` is the idempotency key: unique per author per channel, so a send
+ * retried after a dropped socket collides instead of duplicating. Author is part of the
+ * key because the id is minted client-side and two clients could pick the same one.
+ *
+ * A deleted message keeps its body in the database and stops serving it. The row has to
+ * survive (soft delete only), and Phase 8's moderation wants to see what was taken down.
+ */
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    channelId: uuid('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => users.id),
+    body: text('body').notNull(),
+    seq: bigint('seq', { mode: 'number' }).notNull(),
+    rev: bigint('rev', { mode: 'number' }).notNull(),
+    clientMsgId: text('client_msg_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('messages_channel_seq_idx').on(t.channelId, t.seq),
+    uniqueIndex('messages_channel_rev_idx').on(t.channelId, t.rev),
+    uniqueIndex('messages_idempotency_idx').on(t.channelId, t.authorId, t.clientMsgId),
+  ],
+)
+
+/**
+ * `last_read_message_id` is the single source of truth for unread state (CLAUDE.md) —
+ * never a counter column, never a separate table, because counters drift. Phase 5 reads
+ * it; it lives here from the moment the table exists so nothing is tempted to invent a
+ * second answer in the meantime.
+ */
+export const channelMembers = pgTable(
+  'channel_members',
+  {
+    channelId: uuid('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    role: channelMemberRole('role').notNull().default('member'),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
+    lastReadMessageId: uuid('last_read_message_id').references(() => messages.id),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channelId, t.userId] }),
+    index('channel_members_user_idx').on(t.userId),
+  ],
+)
+
+export type ChannelRow = typeof channels.$inferSelect
+export type MessageRow = typeof messages.$inferSelect
+export type ChannelMemberRow = typeof channelMembers.$inferSelect

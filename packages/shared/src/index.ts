@@ -1,4 +1,7 @@
 export * from './accounts.js'
 export * from './auth.js'
+export * from './channels.js'
 export * from './errors.js'
 export * from './health.js'
+export * from './messages.js'
+export * from './socket.js'
