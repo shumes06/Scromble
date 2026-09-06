@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { CustomEmoji, SessionUser } from '@scromble/shared'
+import type { MentionContext } from './MarkdownBody.js'
 import * as api from '../../lib/api.js'
 import { Attachments } from './Attachments.js'
 import { MarkdownBody } from './MarkdownBody.js'
@@ -21,6 +22,7 @@ export function MessageRow({
   viewer,
   channelId,
   customEmoji,
+  mentions,
   canPost,
   onOpenThread,
   onRetry,
@@ -30,6 +32,7 @@ export function MessageRow({
   viewer: SessionUser
   channelId: string
   customEmoji: { list: CustomEmoji[]; byName: Map<string, CustomEmoji> }
+  mentions: MentionContext
   canPost: boolean
   onOpenThread?: (parentId: string) => void
   onRetry: (clientMsgId: string) => void
@@ -82,7 +85,7 @@ export function MessageRow({
         <>
           {message.body && (
             <div data-testid="message-body">
-              <MarkdownBody source={message.body} />
+              <MarkdownBody source={message.body} mentions={mentions} />
             </div>
           )}
           {message.editedAt && <span className="text-xs text-neutral-400"> (edited)</span>}

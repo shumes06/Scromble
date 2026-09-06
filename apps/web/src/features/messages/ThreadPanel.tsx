@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { Channel, CustomEmoji, SessionUser } from '@scromble/shared'
+import type { MentionContext } from './MarkdownBody.js'
 import { Composer } from './Composer.js'
 import { MessageRow } from './MessageRow.js'
 import { emptyChannel, threadReplies } from './reducers.js'
@@ -15,12 +16,14 @@ export function ThreadPanel({
   parentId,
   viewer,
   customEmoji,
+  mentions,
   onClose,
 }: {
   channel: Channel
   parentId: string
   viewer: SessionUser
   customEmoji: { list: CustomEmoji[]; byName: Map<string, CustomEmoji> }
+  mentions: MentionContext
   onClose: () => void
 }) {
   const state = useMessageStore((s) => s.channels[channel.id]) ?? emptyChannel()
@@ -59,6 +62,7 @@ export function ThreadPanel({
               viewer={viewer}
               channelId={channel.id}
               customEmoji={customEmoji}
+              mentions={mentions}
               canPost={canPost}
               onRetry={(id) => void retry(channel.id, id)}
               onDiscard={(id) => discardPending(channel.id, id)}
@@ -74,6 +78,7 @@ export function ThreadPanel({
               viewer={viewer}
               channelId={channel.id}
               customEmoji={customEmoji}
+              mentions={mentions}
               canPost={canPost}
               onRetry={(id) => void retry(channel.id, id)}
               onDiscard={(id) => discardPending(channel.id, id)}

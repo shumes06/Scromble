@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { dmMemberSchema } from './dms.js'
 
 /**
  * All four kinds exist from the start even though Phase 3 only creates two. Postgres
@@ -40,8 +41,41 @@ export const channelSchema = z.object({
   /** Whether the caller is a member. Public channels are readable either way. */
   joined: z.boolean(),
   role: channelMemberRoleSchema.nullable(),
+
+  /**
+   * Both counts are derived from `channel_members.last_read_message_id` and nothing
+   * else — never a stored counter, which is the one rule CLAUDE.md states outright about
+   * unread state. They are computed per request, so they are always the truth rather
+   * than a number that was true once.
+   */
+  unreadCount: z.number().int().nonnegative(),
+  /** Mentions among those unread messages. This one survives a mute. */
+  mentionCount: z.number().int().nonnegative(),
+  /** Suppresses notifications for ordinary messages; a mention still gets through. */
+  muted: z.boolean(),
+
+  /**
+   * Present only for `dm` and `group_dm`. A DM has no name of its own — it is named by
+   * who is in it — so the client builds the label from these, minus itself.
+   */
+  dmMembers: z.array(dmMemberSchema).nullable(),
 })
 export type Channel = z.infer<typeof channelSchema>
+
+/** What the sidebar shows in bold, and what a mute does not silence. */
+export const hasUnread = (channel: Channel): boolean =>
+  channel.mentionCount > 0 || (!channel.muted && channel.unreadCount > 0)
+
+/**
+ * A DM's label: everyone in it except you. Falls back to the stored name for a channel
+ * that has one, and to "you" for a note to yourself.
+ */
+export function channelLabel(channel: Channel, viewerId: string): string {
+  if (!channel.dmMembers) return channel.name
+  const others = channel.dmMembers.filter((m) => m.userId !== viewerId)
+  if (others.length === 0) return 'you'
+  return others.map((m) => m.displayName).join(', ')
+}
 
 export const channelListResponseSchema = z.object({ channels: z.array(channelSchema) })
 export type ChannelListResponse = z.infer<typeof channelListResponseSchema>
@@ -87,3 +121,11 @@ export const channelMemberListResponseSchema = z.object({
  */
 export const addChannelMemberRequestSchema = z.object({ handle: z.string().trim().min(1).max(32) })
 export type AddChannelMemberRequest = z.infer<typeof addChannelMemberRequestSchema>
+
+
+/** Marking read never moves backwards; the server keeps whichever seq is higher. */
+export const markReadRequestSchema = z.object({ messageId: z.string().uuid() })
+export type MarkReadRequest = z.infer<typeof markReadRequestSchema>
+
+export const setMutedRequestSchema = z.object({ muted: z.boolean() })
+export type SetMutedRequest = z.infer<typeof setMutedRequestSchema>

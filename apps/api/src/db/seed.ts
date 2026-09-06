@@ -10,6 +10,7 @@ import { configureFileUrls } from '../lib/file-urls.js'
 import { LocalStorage, storageKeyFor } from '../lib/storage.js'
 import { sendMessage } from '../modules/messages/service.js'
 import { toggleReaction } from '../modules/reactions/service.js'
+import { openDm } from '../modules/dms/service.js'
 
 /**
  * Development fixtures only. Real accounts come from the Phase 2 CLI and admin invites;
@@ -135,7 +136,7 @@ const SEED_EMOJI_PNG = Buffer.from(
 async function seedMessages(
   db: Db,
   admin: { id: string; role: 'member' | 'admin' | 'super_admin' },
-  member: { id: string; role: 'member' | 'admin' | 'super_admin' } | undefined,
+  member: { id: string; handle: string; role: 'member' | 'admin' | 'super_admin' } | undefined,
 ): Promise<void> {
   const [general] = await db
     .select({ id: channels.id })
@@ -149,6 +150,8 @@ async function seedMessages(
   const greetings = [
     'Welcome to Scromble. Try **bold**, `code`, and a list:\n\n- threads\n- reactions\n- files',
     'This channel was made by the seed script.',
+    // A real mention, so a fresh workspace shows a badge and the highlighting.
+    member ? `@${member.handle} welcome aboard.` : 'Nobody to welcome yet.',
   ]
 
   const sent = []
@@ -157,6 +160,17 @@ async function seedMessages(
     sent.push(
       await sendMessage(db, bus, actor, general.id, { body, clientMsgId: `seed-general-${index}` }),
     )
+  }
+
+  // A DM between the two dev accounts, so a two-browser test has somewhere private to
+  // talk and the sidebar is not empty of them. Opening is find-or-create, so re-seeding
+  // finds the same conversation rather than making a second.
+  if (member) {
+    const { channel } = await openDm(db, bus, actor, [member.handle])
+    await sendMessage(db, bus, actor, channel.id, {
+      body: 'This is a direct message. Only the two of us can see it.',
+      clientMsgId: 'seed-dm-0',
+    })
   }
 
   // A thread, so a fresh workspace shows what one looks like.

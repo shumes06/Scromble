@@ -5,7 +5,7 @@ Docker host, reached over a Cloudflare Tunnel.
 
 Conventions live in [CLAUDE.md](./CLAUDE.md); the plan lives in [docs/ROADMAP.md](./docs/ROADMAP.md).
 
-Phases 0-4 are complete; Phase 5 (DMs, presence, notifications) is next.
+Phases 0-5 are complete; Phase 6 (search and personalisation) is next.
 
 ## Local development
 
@@ -84,6 +84,41 @@ unrecognised is handed over as a download rather than rendered — and attachmen
 signed and expiring rather than authenticated, because Phase 7's sandboxed iframe has no
 cookies to authenticate with. Markdown is parsed to a tree and rendered as React
 elements, so there is no HTML string to sanitise.
+
+### Direct messages
+
+A DM is a channel with `kind='dm'`, so everything else — message ordering, backfill,
+threads, reactions, attachments — works in one unchanged. What is particular to a DM is its
+identity: it is named by who is in it, and `channels.dm_key` holds exactly that, sorted,
+with a unique index. Opening a conversation with the same people twice therefore lands in
+the same place, even when two clients race to open it.
+
+That also means its membership is fixed. Adding somebody starts a new conversation rather
+than rewriting an existing one, so nobody is ever dropped into the middle of a history they
+could not see — and there is nothing to join, leave, rename or archive.
+
+### Presence, typing and unread
+
+Presence lives in memory. For fifty people one process holds every socket, so this is
+genuinely where the answer is rather than a cache of something durable — presence that
+outlived a restart would be a lie. Closing a tab drops you at once; a connection that stops
+without saying so is noticed when the socket heartbeat goes unanswered.
+
+Unread counts are derived from `channel_members.last_read_message_id` and nothing else.
+There is no counter column, deliberately: every path that writes a message would have to
+remember to bump it, and the one that forgets produces a badge nobody can clear. Counting
+is always the truth.
+
+### Mentions, mute and notifications
+
+`@handle`, `@channel` and `@here` are parsed at send time and stored, because a mention is a
+fact about the moment it was written — `@here` meant whoever was online then. The pattern
+lives in `packages/shared`, so what the client highlights is exactly what the server
+recorded as a notification.
+
+Muting a channel means "I am not reading this room", not "do not contact me". It silences
+ordinary messages; a mention or a DM still badges and still pushes. Web Push is optional —
+without VAPID keys it is simply off, and everything else works.
 
 ### The link unfurler
 
@@ -165,6 +200,9 @@ way in, which is what lets the API trust `CF-Connecting-IP`.
    set `APP_SECRET` to 32+ random bytes (`openssl rand -hex 32`). The API refuses to
    start in production without it — attachment URLs are signed with it, and a value that
    changed on every restart would invalidate every link already on someone's screen.
+   For push notifications, also set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` from
+   `pnpm --filter @scromble/api exec web-push generate-vapid-keys`. Leaving them empty
+   turns push off and leaves badges and mentions working.
 2. Create the tunnel and both DNS routes on the host:
    ```bash
    cloudflared tunnel create scromble

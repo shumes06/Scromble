@@ -1,3 +1,5 @@
+import { MENTION_HANDLE, startsMentionAt } from '@scromble/shared'
+
 /**
  * A small markdown parser covering exactly what the roadmap asks for: bold, italic,
  * strike, inline code, code blocks, blockquotes, lists and links.
@@ -12,6 +14,7 @@
 export type Inline =
   | { kind: 'text'; text: string }
   | { kind: 'code'; text: string }
+  | { kind: 'mention'; handle: string }
   | { kind: 'strong'; children: Inline[] }
   | { kind: 'em'; children: Inline[] }
   | { kind: 'strike'; children: Inline[] }
@@ -41,6 +44,12 @@ export function safeHref(raw: string): string | null {
 const INLINE_PATTERNS: Array<{
   re: RegExp
   build: (m: RegExpExecArray, recurse: (s: string) => Inline[]) => Inline | null
+  /**
+   * Some patterns depend on what came *before* them, which an anchored match cannot see.
+   * A mention is the case: `@` only starts one at a boundary, or every email address in
+   * the workspace mentions somebody.
+   */
+  guard?: (source: string, index: number) => boolean
 }> = [
   // Code first: nothing inside a code span is markup.
   { re: /^`([^`\n]+)`/, build: (m) => ({ kind: 'code', text: m[1] ?? '' }) },
@@ -60,6 +69,16 @@ const INLINE_PATTERNS: Array<{
       const href = safeHref(m[2] ?? '')
       // An unusable scheme is not an error; the text is simply shown as written.
       return href === null ? null : { kind: 'link', href, children: r(m[1] ?? '') }
+    },
+  },
+  {
+    // Both halves come from packages/shared, so the highlight cannot disagree with the
+    // notification the server stored.
+    re: MENTION_HANDLE,
+    guard: startsMentionAt,
+    build: (m) => {
+      const handle = (m[1] ?? '').toLowerCase()
+      return handle.length < 2 ? null : { kind: 'mention', handle }
     },
   },
   {
@@ -92,6 +111,7 @@ export function parseInline(source: string): Inline[] {
     let matched = false
 
     for (const pattern of INLINE_PATTERNS) {
+      if (pattern.guard && !pattern.guard(source, i)) continue
       const m = pattern.re.exec(rest)
       if (!m) continue
 

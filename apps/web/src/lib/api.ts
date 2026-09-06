@@ -35,6 +35,14 @@ import {
   uploadResponseSchema,
   type Attachment,
   type CustomEmoji,
+  directoryResponseSchema,
+  presenceListResponseSchema,
+  pushConfigResponseSchema,
+  type DirectoryUser,
+  type MarkReadRequest,
+  type PresenceListResponse,
+  type PushSubscriptionInput,
+  type UpdateStatusRequest,
 } from '@scromble/shared'
 import { z } from 'zod'
 
@@ -305,3 +313,66 @@ export async function uploadCustomEmoji(name: string, file: File): Promise<void>
     )
   }
 }
+
+
+// --- Unread state and preferences --------------------------------------------
+
+/** The only write that changes an unread count: the counts themselves are derived. */
+export const markRead = (ref: string, body: MarkReadRequest): Promise<Channel> =>
+  request(`/api/channels/${encodeURIComponent(ref)}/read`, channelResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }).then((r) => r.channel)
+
+export const setMuted = (ref: string, muted: boolean): Promise<Channel> =>
+  request(`/api/channels/${encodeURIComponent(ref)}/mute`, channelResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify({ muted }),
+  }).then((r) => r.channel)
+
+// --- Direct messages ---------------------------------------------------------
+
+/** Find or create, so clicking a name works without knowing whether it exists yet. */
+export const openDm = (handles: string[]): Promise<Channel> =>
+  request('/api/dms', channelResponseSchema, {
+    method: 'POST',
+    body: JSON.stringify({ handles }),
+  }).then((r) => r.channel)
+
+export const fetchDirectory = (): Promise<DirectoryUser[]> =>
+  request('/api/directory', directoryResponseSchema).then((r) => r.users)
+
+// --- Presence, typing and status ---------------------------------------------
+
+export const fetchPresence = (): Promise<PresenceListResponse> =>
+  request('/api/presence', presenceListResponseSchema)
+
+export const updateStatus = (body: UpdateStatusRequest): Promise<void> =>
+  request('/api/me/status', z.object({ statusText: z.string().nullable(), statusEmoji: z.string().nullable() }), {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  }).then(() => undefined)
+
+/** The REST twin of the typing socket event, for a client with no socket. */
+export const sendTyping = (ref: string): Promise<void> =>
+  request(`/api/channels/${encodeURIComponent(ref)}/typing`, empty, { method: 'POST' }).then(
+    () => undefined,
+  )
+
+// --- Web Push ----------------------------------------------------------------
+
+/** Null when the deployment has no VAPID keys, which turns the feature off cleanly. */
+export const fetchPushConfig = (): Promise<{ publicKey: string | null }> =>
+  request('/api/push/config', pushConfigResponseSchema)
+
+export const subscribeToPush = (body: PushSubscriptionInput): Promise<void> =>
+  request('/api/push/subscribe', empty, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }).then(() => undefined)
+
+export const unsubscribeFromPush = (endpoint: string): Promise<void> =>
+  request('/api/push/unsubscribe', empty, {
+    method: 'POST',
+    body: JSON.stringify({ endpoint }),
+  }).then(() => undefined)

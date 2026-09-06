@@ -1,14 +1,32 @@
 import { Server, type Socket } from 'socket.io'
 import type { FastifyInstance } from 'fastify'
-import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS, SOCKET_EVENTS } from '@scromble/shared'
+import {
+  CLIENT_EVENTS,
+  HEARTBEAT_INTERVAL_MS,
+  HEARTBEAT_TIMEOUT_MS,
+  SOCKET_EVENTS,
+  heartbeatEventSchema,
+  typingEventSchema,
+} from '@scromble/shared'
 import type { Db } from '../../db/client.js'
 import { roomName, type EventBus } from '../../lib/eventbus.js'
+import type { PresenceStore } from '../../lib/presence.js'
+import { presenceChanged, typingChanged } from '../presence/events.js'
 import { SESSION_COOKIE, loadSession } from '../../lib/session.js'
 import { liveSessionIds } from '../auth/service.js'
 import { channelAudience, readableChannelIds } from '../channels/service.js'
 
 /** How often every live socket's session is re-checked against the database. */
 const SESSION_SWEEP_MS = 60_000
+
+/**
+ * How often presence and typing are expired.
+ *
+ * Frequent enough that the TTL is the thing that decides when somebody goes offline
+ * rather than the sweep interval, which would otherwise add up to its own length to
+ * every answer.
+ */
+const PRESENCE_SWEEP_MS = 5_000
 
 type SocketData = { userId: string; sessionId: string }
 
@@ -30,6 +48,8 @@ export type Gateway = {
   io: Server
   /** Runs the session re-check immediately. The interval below is the usual caller. */
   sweepSessions: () => Promise<void>
+  /** Runs the presence refresh and expiry immediately, for the same reason. */
+  sweepPresence: () => Promise<void>
   close: () => Promise<void>
 }
 
@@ -41,9 +61,9 @@ export type Gateway = {
  */
 export function attachGateway(
   app: FastifyInstance,
-  deps: { db: Db; bus: EventBus; allowedOrigin: string },
+  deps: { db: Db; bus: EventBus; presence: PresenceStore; allowedOrigin: string },
 ): Gateway {
-  const { db, bus, allowedOrigin } = deps
+  const { db, bus, presence, allowedOrigin } = deps
 
   const io = new Server(app.server, {
     // Cloudflare drops a WebSocket that carries no traffic. Engine.IO's ping/pong is
@@ -88,6 +108,48 @@ export function attachGateway(
   io.on('connection', (socket) => {
     const { userId } = socket.data as SocketData
     void joinInitialRooms(socket, userId)
+
+    // A connection is itself a statement of presence — nobody has to ask.
+    const wasPresent = presence.stateOf(userId) !== null
+    presence.heartbeat(userId, socket.id, 'online')
+    if (!wasPresent) bus.publish(presenceChanged(userId, 'online'))
+
+    /**
+     * The client says whether it is watching or merely connected. `away` is a real
+     * distinction here rather than decoration: `@here` resolves against who is online at
+     * the moment a message is sent, so a backgrounded tab should not be counted.
+     */
+    socket.on(CLIENT_EVENTS.heartbeat, (payload: unknown) => {
+      const parsed = heartbeatEventSchema.safeParse(payload)
+      if (!parsed.success) return
+      const before = presence.stateOf(userId)
+      presence.heartbeat(userId, socket.id, parsed.data.state)
+      const after = presence.stateOf(userId)
+      if (before !== after) bus.publish(presenceChanged(userId, after))
+    })
+
+    socket.on(CLIENT_EVENTS.typing, (payload: unknown) => {
+      const parsed = typingEventSchema.safeParse(payload)
+      if (!parsed.success) return
+      // Only for a channel this socket is actually in, or a client could announce itself
+      // typing into rooms it cannot read.
+      if (!socket.rooms.has(channelRoom(parsed.data.channelId))) return
+
+      presence.markTyping(parsed.data.channelId, userId)
+      bus.publish(
+        typingChanged(parsed.data.channelId, presence.typingIn(parsed.data.channelId)),
+      )
+    })
+
+    /**
+     * A closed tab is noticed here, at once, rather than waiting out the TTL — which is
+     * what the acceptance criterion asks for. The TTL is the backstop for a connection
+     * that dies without a close.
+     */
+    socket.on('disconnect', () => {
+      presence.dropSocket(socket.id)
+      if (presence.stateOf(userId) === null) bus.publish(presenceChanged(userId, null))
+    })
   })
 
   async function joinInitialRooms(socket: Socket, userId: string): Promise<void> {
@@ -144,6 +206,35 @@ export function attachGateway(
   })
 
   /**
+   * Expires what has gone quiet. Presence is refreshed from the socket server rather than
+   * trusted to the client alone: engine.io already knows which connections are alive, so
+   * a client that stops sending heartbeats but holds the socket open stays online — which
+   * is the truth — while one whose connection has died does not.
+   */
+  const presenceSweep = setInterval(() => {
+    void refreshPresence()
+  }, PRESENCE_SWEEP_MS)
+  presenceSweep.unref()
+
+  async function refreshPresence(): Promise<void> {
+    try {
+      for (const socket of await io.fetchSockets()) {
+        const { userId } = socket.data as SocketData
+        // Only lifts the timestamp; the state the client last reported is left alone.
+        presence.heartbeat(userId, socket.id, presence.stateOf(userId) ?? 'online')
+      }
+
+      const { offline, typingChanged: staleChannels } = presence.sweep()
+      for (const userId of offline) bus.publish(presenceChanged(userId, null))
+      for (const channelId of staleChannels) {
+        bus.publish(typingChanged(channelId, presence.typingIn(channelId)))
+      }
+    } catch (err) {
+      app.log.error({ err }, 'presence sweep failed')
+    }
+  }
+
+  /**
    * A socket authenticated once, at connect. Sessions are revoked while sockets are
    * open — an admin reset, a deactivation, a sign-out elsewhere — and Phase 2 promises
    * those take effect immediately. Polling is the small version of that promise: one
@@ -174,6 +265,7 @@ export function attachGateway(
   return {
     io,
     sweepSessions: revokeDeadSockets,
+    sweepPresence: refreshPresence,
     /**
      * Deliberately not `io.close()`: that closes the underlying HTTP server, which
      * Fastify owns and is about to close itself — and the two waiting on each other
@@ -183,6 +275,7 @@ export function attachGateway(
     close: async () => {
       unsubscribe()
       clearInterval(sweep)
+      clearInterval(presenceSweep)
       io.disconnectSockets(true)
       io.engine.close()
     },

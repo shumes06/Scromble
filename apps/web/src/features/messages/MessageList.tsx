@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { CustomEmoji, SessionUser } from '@scromble/shared'
+import type { MentionContext } from './MarkdownBody.js'
 import { MessageRow } from './MessageRow.js'
 import { renderable, type ChannelState } from './reducers.js'
 
@@ -8,6 +9,7 @@ export function MessageList({
   viewer,
   channelId,
   customEmoji,
+  mentions,
   canPost,
   onLoadOlder,
   onOpenThread,
@@ -18,6 +20,7 @@ export function MessageList({
   viewer: SessionUser
   channelId: string
   customEmoji: { list: CustomEmoji[]; byName: Map<string, CustomEmoji> }
+  mentions: MentionContext
   canPost: boolean
   onLoadOlder: () => void
   onOpenThread: (parentId: string) => void
@@ -54,6 +57,7 @@ export function MessageList({
             viewer={viewer}
             channelId={channelId}
             customEmoji={customEmoji}
+            mentions={mentions}
             canPost={canPost}
             onOpenThread={onOpenThread}
             onRetry={onRetry}

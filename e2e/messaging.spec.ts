@@ -9,6 +9,7 @@ import {
   say,
   sendVia,
   shownMessages,
+  overNetwork,
   signIn,
   unique,
   waitForLive,
@@ -290,7 +291,9 @@ test.describe('channels', () => {
     const name = unique('uichannel')
     await page.getByLabel('New channel name').fill(name)
     await page.getByRole('button', { name: 'Create channel' }).click()
-    await expect(page.getByTestId('channel-name')).toContainText(name)
+    await expect(page.getByTestId('channel-name')).toContainText(name, {
+      timeout: overNetwork(5000),
+    })
 
     // A second person can find it and join it.
     const context = await browser.newContext()
@@ -320,7 +323,9 @@ test.describe('channels', () => {
     await page.getByLabel('New channel name').fill(name)
     await page.getByLabel('Private').check()
     await page.getByRole('button', { name: 'Create channel' }).click()
-    await expect(page.getByTestId('channel-name')).toContainText(name)
+    await expect(page.getByTestId('channel-name')).toContainText(name, {
+      timeout: overNetwork(5000),
+    })
 
     const context = await browser.newContext()
     const outsider = await context.newPage()

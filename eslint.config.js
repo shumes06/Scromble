@@ -16,4 +16,12 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'error',
     },
   },
+  {
+    // The service worker is plain JS served as-is, and runs in a worker rather than a
+    // page — so `self` and the registration API are its globals, not the DOM's.
+    files: ['apps/web/public/*.js'],
+    languageOptions: {
+      globals: { self: 'readonly', clients: 'readonly' },
+    },
+  },
 )

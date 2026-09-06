@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { MAX_ATTACHMENTS_PER_MESSAGE, type Attachment, type SessionUser } from '@scromble/shared'
 import { ApiError, uploadAttachment } from '../../lib/api.js'
+import { createTypingSignal } from '../presence/usePresence.js'
 import { send } from './store.js'
 
 /**
@@ -29,6 +30,8 @@ export function Composer({
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  // Per composer, so the rate limit is not shared with another channel's.
+  const signalTyping = useRef(createTypingSignal(channelId))
 
   const inThread = parentId !== undefined
   const canSend = (body.trim().length > 0 || attachments.length > 0) && !uploading
@@ -100,7 +103,11 @@ export function Composer({
           autoFocus={autoFocus}
           placeholder={inThread ? 'Reply in thread' : `Message #${channelName}`}
           value={body}
-          onChange={(e) => setBody(e.target.value)}
+          onChange={(e) => {
+            setBody(e.target.value)
+            // Rate-limited inside; typing expires on its own, so there is no stop to send.
+            if (e.target.value.length > 0) signalTyping.current()
+          }}
           className="flex-1 rounded border border-neutral-300 px-2 py-1.5 text-sm"
         />
 

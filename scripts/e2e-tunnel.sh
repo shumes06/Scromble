@@ -21,10 +21,13 @@ set -euo pipefail
 # CF-Connecting-IP with the true client address, so the Phase 1 and 2 tests — which
 # isolate themselves by spoofing that header — cannot work behind a real edge. They keep
 # their coverage on the local stack, where nothing is in front to overwrite it.
-# Both realtime specs by default. Phase 3's is here because localhost never drops an
-# idle socket; Phase 4's because the upload cap exists to sit under Cloudflare's request
-# body limit, and only a real edge can show whether it does.
-SPEC=("${@:-e2e/messaging.spec.ts e2e/rich-messages.spec.ts}")
+# Every socket-driven spec by default.
+#
+# Phase 3's is here because localhost never drops an idle socket. Phase 4's because the
+# upload cap exists to sit under Cloudflare's request body limit, and only a real edge can
+# show whether it does. Phase 5's because presence and typing are entirely socket-driven,
+# so a tunnel is the only place their timing is real.
+SPEC=("${@:-e2e/messaging.spec.ts e2e/rich-messages.spec.ts e2e/presence-and-mentions.spec.ts}")
 # shellcheck disable=SC2206
 SPEC=(${SPEC[*]})
 
@@ -138,5 +141,9 @@ wait_for_tunnel
 # around. Hand it the address instead.
 export E2E_HOST_RESOLVER_RULES="MAP $TUNNEL_HOST $TUNNEL_IP"
 
+# Fewer workers than the local run uses. A quick tunnel is one connection to Cloudflare,
+# and the specs it carries are the ones that assert on timing — sub-second fan-out most
+# obviously. Saturating the tunnel would make those fail for a reason that has nothing to
+# do with the app, which is the opposite of what running them here is for.
 echo "running ${SPEC[*]} through $BASE_URL"
-E2E_BASE_URL="$BASE_URL" pnpm exec playwright test "${SPEC[@]}" --reporter=list
+E2E_BASE_URL="$BASE_URL" pnpm exec playwright test "${SPEC[@]}" --reporter=list --workers=2

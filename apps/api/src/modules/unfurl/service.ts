@@ -19,20 +19,14 @@ import { extractMetadata, firstLinkIn } from './metadata.js'
  * people do not need one. The cost is that a preview is lost if the process restarts
  * mid-fetch, which is a missing preview and nothing else.
  */
-export function unfurlInBackground(
-  db: Db,
-  bus: EventBus,
-  message: { id: string; body: string },
-  log: { warn: (o: object, m: string) => void },
-): void {
-  const url = firstLinkIn(message.body)
+export async function unfurlMessageIfLinked(
+  deps: { db: Db; bus: EventBus },
+  messageId: string,
+  body: string,
+): Promise<void> {
+  const url = firstLinkIn(body)
   if (!url) return
-
-  void unfurlMessage(db, bus, message.id, url).catch((err: unknown) => {
-    // A link that will not load is the most ordinary thing in the world; it must not
-    // look like an application error.
-    log.warn({ err, messageId: message.id }, 'unfurl failed')
-  })
+  await unfurlMessage(deps.db, deps.bus, messageId, url)
 }
 
 export async function unfurlMessage(

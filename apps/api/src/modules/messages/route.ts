@@ -13,7 +13,8 @@ import {
 import { currentUser, requireAuth } from '../../lib/session.js'
 import { parseBody } from '../../lib/validate.js'
 import type { Viewer } from '../channels/policy.js'
-import { unfurlInBackground } from '../unfurl/service.js'
+import { notifyForMessage } from '../notifications/service.js'
+import { unfurlMessageIfLinked } from '../unfurl/service.js'
 import {
   deleteMessage,
   editMessage,
@@ -65,9 +66,21 @@ export function messageRoutes(app: FastifyInstance): void {
     // message — hence 200 rather than 201, since the send may well be the same one.
     const message = await sendMessage(app.db, app.bus, viewerOf(currentUser(req)), req.params.ref, body)
 
-    // Deliberately not awaited: the preview arrives as an update, and the author is not
-    // kept waiting on someone else's web server.
-    if (message.body) unfurlInBackground(app.db, app.bus, { id: message.id, body: message.body }, req.log)
+    // Neither of these is awaited: a preview arrives as an update, and a notification
+    // reaches somebody else's phone. Both are tracked, so a shutdown lets them finish.
+    if (message.body) {
+      const body = message.body
+      app.background.run(() => unfurlMessageIfLinked(app, message.id, body))
+    }
+    app.background.run(() =>
+      notifyForMessage(
+        { db: app.db, bus: app.bus, presence: app.presence, push: app.push, log: req.log },
+        message,
+      ),
+    )
+
+    // Sending is the end of typing, whatever the timer would have said.
+    app.presence.clearTyping(message.channelId, message.authorId)
 
     return { message }
   })

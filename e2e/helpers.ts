@@ -1,5 +1,5 @@
 import { deflateSync } from 'node:zlib'
-import { expect, type Page } from '@playwright/test'
+import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test'
 
 /**
  * Shared by the Phase 3 and Phase 4 specs.
@@ -8,6 +8,19 @@ import { expect, type Page } from '@playwright/test'
  * and refuses a request that already carries one, so a spec that sets it cannot run
  * through the tunnel — and these are the specs that have to.
  */
+
+export const throughTunnel = !!process.env.E2E_BASE_URL
+
+/**
+ * Stretches a timeout when the suite is pointed at a real tunnel.
+ *
+ * Only for assertions about *what* the app does, never about how fast. A page load that
+ * takes four seconds through Cloudflare and one on loopback is the same correct page load,
+ * and failing it over the difference would be measuring the network. The assertions that
+ * are genuinely about timing — sub-second fan-out, the idle-socket window — keep their own
+ * numbers and are the reason this runs through a tunnel at all.
+ */
+export const overNetwork = (ms: number): number => (throughTunnel ? ms * 5 : ms)
 
 export const ADMIN = { handle: 'dev-admin', password: 'dev-admin-pw' }
 export const MEMBER = { handle: 'dev-member', password: 'dev-member-pw' }
@@ -155,4 +168,39 @@ export function pngBytes(width: number, height: number): Buffer {
     chunk('IDAT', deflateSync(raw)),
     chunk('IEND', Buffer.alloc(0)),
   ])
+}
+
+
+/**
+ * A brand-new account, created through the only path that exists: an admin issues an
+ * invite and it is claimed.
+ *
+ * Needed wherever a test asserts something about one person across all their tabs —
+ * presence, most obviously. The two seeded accounts are shared by every test in every
+ * worker, so "dev-member closed their tab" is never true while another test is signed in
+ * as them, and asserting it would be asserting a race.
+ */
+export async function createMember(
+  adminPage: Page,
+  browser: Browser,
+): Promise<{ page: Page; context: BrowserContext; handle: string; displayName: string }> {
+  const invite = await apiCall<{ url: string }>(adminPage, '/api/admin/invites', {
+    method: 'POST',
+  })
+  expect(invite.status, JSON.stringify(invite.body)).toBe(200)
+
+  const handle = unique('e2euser').replace(/-/g, '')
+  const displayName = `E2E ${handle.slice(-6)}`
+
+  const context = await browser.newContext()
+  const page = await context.newPage()
+
+  await page.goto(new URL(invite.body.url).pathname)
+  await page.getByLabel('Handle').fill(handle)
+  await page.getByLabel('Display name').fill(displayName)
+  await page.getByLabel('Password', { exact: true }).fill('a-long-enough-password')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByTestId('signed-in-as')).toContainText(displayName)
+
+  return { page, context, handle, displayName }
 }

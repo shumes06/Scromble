@@ -194,3 +194,23 @@ export function discardPending(channelId: string, clientMsgId: string): void {
 export function clearMessages(): void {
   useMessageStore.setState({ channels: {}, loading: {} })
 }
+
+
+/**
+ * Moves the read cursor to the newest message this client holds for a channel.
+ *
+ * The server refuses to move it backwards, so this is safe to call as often as it is
+ * convenient — two tabs cannot un-read each other's progress. Sent by id rather than by
+ * seq because the cursor is a foreign key: the column names a message, which is what makes
+ * it survive a renumbering that never happens and a deletion that does.
+ */
+export async function markReadUpTo(channelId: string): Promise<void> {
+  const state = stateOf(channelId)
+  const newest = Object.values(state.messages).reduce<Message | null>(
+    (best, message) => (best === null || message.seq > best.seq ? message : best),
+    null,
+  )
+  if (!newest) return
+
+  await api.markRead(channelId, { messageId: newest.id }).catch(() => undefined)
+}

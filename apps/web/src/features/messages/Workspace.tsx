@@ -21,7 +21,7 @@ export function Workspace({ viewer }: { viewer: SessionUser }) {
 
   return (
     <div className="flex h-screen">
-      <ChannelSidebar activeSlug={slug} />
+      <ChannelSidebar activeSlug={slug} viewer={viewer} />
 
       {active ? (
         <ChannelView key={active.id} channel={active} viewer={viewer} />

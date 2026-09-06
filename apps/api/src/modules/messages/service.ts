@@ -15,6 +15,7 @@ import { AppError, notFound } from '../../lib/errors.js'
 import type { EventBus } from '../../lib/eventbus.js'
 import { signedAttachmentPath } from '../../lib/file-urls.js'
 import { requireReadable } from '../channels/service.js'
+import { replaceMentions, resolveMentions, storeMentions } from '../mentions/service.js'
 import { canPost, type Viewer } from '../channels/policy.js'
 import { messageCreated, messageDeleted, messageUpdated } from './events.js'
 
@@ -297,6 +298,11 @@ export async function sendMessage(
   if (input.parentId) await requireThreadParent(db, row.id, input.parentId)
   const attachmentIds = await claimableAttachments(db, viewer, input.attachmentIds ?? [])
 
+  // Resolved before the transaction because it needs a lookup, stored inside it because a
+  // message and who it notified are one fact: a mention count that appeared a moment
+  // after the message would badge people for something they had already been shown.
+  const mentioned = await resolveMentions(db, row.id, input.body)
+
   let created: Message
   let parentId: string | null = null
   try {
@@ -327,6 +333,8 @@ export async function sendMessage(
           .set({ messageId: inserted.id })
           .where(and(inArray(attachments.id, attachmentIds), isNull(attachments.messageId)))
       }
+
+      await storeMentions(tx, inserted.id, mentioned)
 
       // The parent's reply count just changed, so it has to be re-sent too. Its new
       // number comes from the same counter under the same lock, so the reply and the
@@ -385,12 +393,17 @@ export async function editMessage(
   if (message.deletedAt) throw new AppError(409, 'message_deleted', 'This message was deleted')
   if (archived) throw new AppError(409, 'channel_archived', 'This channel is archived')
 
+  // An edit that adds a name has to notify that person, and one that removes a name must
+  // stop counting against them — so the mentions are recomputed rather than left behind.
+  const mentioned = await resolveMentions(db, message.channelId, body)
+
   const updated = await db.transaction(async (tx) => {
     const rev = await nextRev(tx, message.channelId)
     await tx
       .update(messages)
       .set({ body, editedAt: new Date(), rev })
       .where(eq(messages.id, messageId))
+    await replaceMentions(tx, messageId, mentioned)
     return loadMessage(tx, messageId)
   })
   if (!updated) throw new Error('message update returned no row')

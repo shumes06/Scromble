@@ -33,3 +33,16 @@ export function publishJoin(bus: EventBus, userId: string, channelId: string): v
 export function publishLeave(bus: EventBus, userId: string, channelId: string): void {
   bus.publish(membershipChanged(userId, channelId, false))
 }
+
+/**
+ * Carries no counts. Unread is derived per viewer from `last_read_message_id`, so there
+ * is no number here that would mean the same thing to two people — the event says "your
+ * badges are stale" and GET /api/channels answers it.
+ */
+export function unreadChanged(userId: string, channelId: string): BusEvent {
+  return {
+    audience: { room: 'user', userId },
+    name: SOCKET_EVENTS.unreadChanged,
+    payload: { channelId },
+  }
+}

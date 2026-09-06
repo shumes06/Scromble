@@ -49,3 +49,11 @@ export function useAddChannelMember() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: CHANNELS_KEY }),
   })
 }
+
+export function useMuteChannel() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ ref, muted }: { ref: string; muted: boolean }) => api.setMuted(ref, muted),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: CHANNELS_KEY }),
+  })
+}

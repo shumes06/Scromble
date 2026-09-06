@@ -7,6 +7,8 @@ import { AdminPanel } from './features/accounts/AdminPanel.js'
 import { ChangePassword } from './features/accounts/ChangePassword.js'
 import { ClaimInvite } from './features/accounts/ClaimInvite.js'
 import { EmojiManager } from './features/emoji/EmojiManager.js'
+import { PushToggle } from './features/notifications/PushToggle.js'
+import { StatusEditor } from './features/presence/StatusEditor.js'
 import { SetPassword } from './features/accounts/SetPassword.js'
 
 /**
@@ -92,6 +94,17 @@ export function App() {
             </div>
           </details>
         )}
+        <details className="text-sm">
+          <summary data-testid="preferences-toggle" className="cursor-pointer text-neutral-600">
+            You
+          </summary>
+          <div className="absolute z-10 mt-2 w-96 rounded border border-neutral-200 bg-white p-3 shadow">
+            <div className="flex flex-col gap-3">
+              <StatusEditor viewer={user} />
+              <PushToggle />
+            </div>
+          </div>
+        </details>
         <details className="text-sm">
           <summary data-testid="emoji-toggle" className="cursor-pointer text-neutral-600">
             Emoji

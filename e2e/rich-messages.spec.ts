@@ -4,6 +4,7 @@ import {
   MEMBER,
   createChannel,
   joinChannel,
+  overNetwork,
   pngBytes,
   say,
   sendVia,
@@ -311,7 +312,7 @@ test.describe('attachments', () => {
   })
 
   test('report a file over the size cap clearly', async ({ page }) => {
-    test.slow()
+    test.setTimeout(overNetwork(60_000))
 
     await signIn(page, ADMIN)
     const channel = await createChannel(page, unique('toobig'))
@@ -324,8 +325,10 @@ test.describe('attachments', () => {
       buffer: Buffer.alloc(26 * 1024 * 1024, 1),
     })
 
+    // 26MB has to reach the server before it can be refused, and over a real tunnel that
+    // is the slowest thing in this suite by a wide margin.
     const error = page.getByTestId('upload-error')
-    await expect(error).toBeVisible({ timeout: 30_000 })
+    await expect(error).toBeVisible({ timeout: overNetwork(30_000) })
     await expect(error).toContainText('25MB')
   })
 })

@@ -36,6 +36,13 @@
       "when": 1788290668368,
       "tag": "0004_rich_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1788728574347,
+      "tag": "0005_dms_presence_notifications",
+      "breakpoints": true
     }
   ]
 }

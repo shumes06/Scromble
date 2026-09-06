@@ -2,7 +2,10 @@ import type {
   ChannelChangedEvent,
   MembershipChangedEvent,
   MessageEvent,
+  PresenceChangedEvent,
   SocketEventName,
+  TypingChangedEvent,
+  UnreadChangedEvent,
 } from '@scromble/shared'
 import type { SOCKET_EVENTS } from '@scromble/shared'
 
@@ -34,6 +37,21 @@ export type BusEvent =
       audience: EventAudience
       name: typeof SOCKET_EVENTS.membershipChanged
       payload: MembershipChangedEvent
+    }
+  | {
+      audience: EventAudience
+      name: typeof SOCKET_EVENTS.presenceChanged
+      payload: PresenceChangedEvent
+    }
+  | {
+      audience: EventAudience
+      name: typeof SOCKET_EVENTS.typingChanged
+      payload: TypingChangedEvent
+    }
+  | {
+      audience: EventAudience
+      name: typeof SOCKET_EVENTS.unreadChanged
+      payload: UnreadChangedEvent
     }
 
 export type BusHandler = (event: BusEvent) => void

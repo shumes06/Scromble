@@ -107,7 +107,7 @@ Solo project: commit straight to `main`, no branches or PRs. Commit and push onc
 - [x] **2 — Accounts.** super-admin CLI → admin invites → member claim. Change/reset password paths.
 - [x] **3 — Messaging MVP.** Channels, messages, realtime fan-out, reconnect-and-backfill. *Load-bearing.*
 - [x] **4 — Rich messages.** Threads, reactions, custom emoji, attachments, markdown, unfurls.
-- [ ] **5 — DMs, presence, notifications.** Group DMs, typing, unreads, mentions, Web Push.
+- [x] **5 — DMs, presence, notifications.** Group DMs, typing, unreads, mentions, Web Push.
 - [ ] **6 — Search & personalisation.** Postgres FTS, filters, pins, bookmarks, saved, drafts.
 - [ ] **7 — Custom HTML pages.** Sandboxed member pages on the `pages.` origin.
 - [ ] **8 — Admin & moderation.** Directory, invites, retention, audit log, takedowns.

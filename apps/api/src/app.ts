@@ -6,15 +6,21 @@ import { registerClientIp } from './lib/client-ip.js'
 import { registerErrorHandler } from './lib/errors.js'
 import { loggerOptions } from './lib/logger.js'
 import { RateLimiter } from './lib/rate-limit.js'
+import { BackgroundTasks } from './lib/background.js'
 import { InProcessEventBus, type EventBus } from './lib/eventbus.js'
 import { configureFileUrls } from './lib/file-urls.js'
 import { LocalStorage, type Storage } from './lib/storage.js'
+import { InMemoryPresenceStore, type PresenceStore } from './lib/presence.js'
+import { createPushSender, type PushSender } from './lib/push.js'
 import { accountsRoutes } from './modules/accounts/route.js'
 import { adminRoutes } from './modules/admin/route.js'
 import { authRoutes } from './modules/auth/route.js'
 import { channelRoutes } from './modules/channels/route.js'
 import { healthRoutes } from './modules/health/route.js'
+import { dmRoutes } from './modules/dms/route.js'
 import { messageRoutes } from './modules/messages/route.js'
+import { notificationRoutes } from './modules/notifications/route.js'
+import { presenceRoutes } from './modules/presence/route.js'
 import { reactionRoutes } from './modules/reactions/route.js'
 import { uploadRoutes } from './modules/uploads/route.js'
 import { attachGateway, type Gateway } from './modules/realtime/gateway.js'
@@ -34,10 +40,22 @@ declare module 'fastify' {
     bus: EventBus
     gateway: Gateway
     storage: Storage
+    /** In memory on purpose: presence that outlived the process would be a lie. */
+    presence: PresenceStore
+    push: PushSender
+    /** Work that outlives its request. Drained on shutdown and awaited by tests. */
+    background: BackgroundTasks
   }
 }
 
-export function buildApp(env: Env): FastifyInstance {
+/**
+ * Overrides for tests. Whether a notification *should* go out is decided by mute,
+ * mentions and presence, none of which needs a real push service — so a recording sender
+ * lets those rules be asserted precisely. Nothing in production passes this.
+ */
+export type AppOverrides = { push?: PushSender; presence?: PresenceStore }
+
+export function buildApp(env: Env, overrides: AppOverrides = {}): FastifyInstance {
   const app = Fastify({
     logger: loggerOptions({ level: env.LOG_LEVEL, pretty: env.NODE_ENV === 'development' }),
     // nginx and cloudflared sit in front; without this every req.ip is a container address.
@@ -51,6 +69,9 @@ export function buildApp(env: Env): FastifyInstance {
 
   const bus = new InProcessEventBus((err) => app.log.error({ err }, 'event subscriber failed'))
   const storage = new LocalStorage(env.UPLOAD_DIR)
+  const background = new BackgroundTasks((err) => app.log.warn({ err }, 'background task failed'))
+  const presence = overrides.presence ?? new InMemoryPresenceStore()
+  const push = overrides.push ?? createPushSender(env)
 
   // Process configuration, set once, like the logger: attachment URLs are signed
   // wherever a message is built and there is no request in scope at that point.
@@ -60,16 +81,27 @@ export function buildApp(env: Env): FastifyInstance {
   app.decorate('loginLimiter', loginLimiter)
   app.decorate('bus', bus)
   app.decorate('storage', storage)
+  app.decorate('background', background)
+  app.decorate('presence', presence)
+  app.decorate('push', push)
   app.decorateRequest('user', null)
   app.decorateRequest('session', null)
 
-  const gateway = attachGateway(app, { db, bus, allowedOrigin: new URL(env.APP_BASE_URL).origin })
+  const gateway = attachGateway(app, {
+    db,
+    bus,
+    presence,
+    allowedOrigin: new URL(env.APP_BASE_URL).origin,
+  })
   app.decorate('gateway', gateway)
 
   // preClose, not onClose: it runs before the server stops accepting, and Fastify will
   // otherwise wait for the very long-poll requests this is what tears down.
   app.addHook('preClose', async () => {
     await gateway.close()
+    // Let the outstanding unfurls and pushes finish rather than tearing the pool out
+    // from under a query they are halfway through.
+    await background.drain()
   })
 
   app.addHook('onClose', async () => {
@@ -92,6 +124,9 @@ export function buildApp(env: Env): FastifyInstance {
   messageRoutes(app)
   reactionRoutes(app)
   uploadRoutes(app)
+  dmRoutes(app)
+  presenceRoutes(app)
+  notificationRoutes(app)
 
   return app
 }

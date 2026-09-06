@@ -29,6 +29,10 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       APP_SECRET: ${APP_SECRET}
       UPLOAD_DIR: /app/uploads
+      # Optional: with no keys, push is off and everything else works.
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
       API_PORT: 3000
       PAGES_PORT: 3001
     depends_on:

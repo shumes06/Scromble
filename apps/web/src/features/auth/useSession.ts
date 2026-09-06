@@ -3,6 +3,7 @@ import type { LoginRequest, MeResponse } from '@scromble/shared'
 import { ApiError, fetchMe, login, logout } from '../../lib/api.js'
 import { closeSocket } from '../../lib/socket.js'
 import { clearMessages } from '../messages/store.js'
+import { resetPresence } from '../presence/usePresence.js'
 
 export const SESSION_KEY = ['session']
 
@@ -40,6 +41,7 @@ export function useLogout() {
       // channel list behind it — none of that belongs to whoever signs in next here.
       closeSocket()
       clearMessages()
+      resetPresence()
       queryClient.setQueryData(SESSION_KEY, null)
       // Everything except the session itself. A blanket clear() would take out the
       // query this callback has just written, and the mutation running it.

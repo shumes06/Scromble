@@ -8,8 +8,10 @@ import {
   canAddMember,
   canAdminister,
   canJoin,
+  canLeave,
   canPost,
   canRead,
+  canSetPreferences,
   type ChannelFacts,
   type Viewer,
 } from './policy.js'
@@ -345,5 +347,45 @@ describe('PATCH /api/channels/:ref', () => {
       payload: {},
     })
     expect(res.statusCode).toBe(400)
+  })
+})
+
+/**
+ * A DM is identified by who is in it, so its membership is part of its identity rather
+ * than a setting. None of the usual channel verbs apply.
+ */
+describe('direct message policy', () => {
+  const member: Viewer = { id: 'u1', role: 'member' }
+  const admin: Viewer = { id: 'u2', role: 'admin' }
+
+  const dm = (over: Partial<ChannelFacts> = {}): ChannelFacts => ({
+    id: 'c1',
+    kind: 'dm',
+    archived: false,
+    membership: 'member',
+    ...over,
+  })
+
+  it('is readable only from the inside, like a private channel', () => {
+    expect(canRead(member, dm())).toBe(true)
+    expect(canRead(member, dm({ membership: null }))).toBe(false)
+  })
+
+  it('cannot be joined, left, administered, or added to — by anyone', () => {
+    for (const kind of ['dm', 'group_dm'] as const) {
+      expect(canJoin(member, dm({ kind, membership: null })), kind).toBe(false)
+      expect(canLeave(member, dm({ kind })), kind).toBe(false)
+      expect(canAdminister(member, dm({ kind, membership: 'owner' })), kind).toBe(false)
+      // Not even a workspace admin: there is nothing here to administer.
+      expect(canAdminister(admin, dm({ kind })), kind).toBe(false)
+      expect(canAddMember(member, dm({ kind })), kind).toBe(false)
+      expect(canAddMember(admin, dm({ kind })), kind).toBe(false)
+    }
+  })
+
+  it('can still be posted in and muted', () => {
+    expect(canPost(member, dm())).toBe(true)
+    expect(canSetPreferences(member, dm())).toBe(true)
+    expect(canSetPreferences(member, dm({ membership: null }))).toBe(false)
   })
 })

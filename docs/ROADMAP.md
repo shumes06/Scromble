@@ -308,6 +308,69 @@ Threads, reactions, custom emoji upload, file attachments (signed URLs, size cap
 1:1 and group DMs, in-memory presence and typing with TTL, unread counts and mention badges, `@user`/`@channel`/`@here` parsing and highlighting, per-channel mute, Web Push, custom status.
 **Done when:** an `@mention` in a muted channel still produces a badge and a push; a killed tab goes offline within the TTL window.
 
+> **Notes (Phase 5).** Four decisions carried this phase.
+>
+> **A DM is identified by who is in it.** `channels.dm_key` holds the member ids, sorted
+> and joined, with a unique index — so opening a conversation with the same people twice
+> lands in the same place, and two clients racing to open it get one conversation rather
+> than two each holding half the history. Membership is therefore fixed at creation:
+> adding somebody starts a new conversation, as it does in Slack, because changing the
+> member set would change the thing that identifies it. That also means none of the usual
+> channel verbs apply — you cannot join, leave, rename, archive or add to a DM — and
+> `join` refuses outright rather than answering 200 to a no-op.
+>
+> **Unread is derived, never stored.** Both counts are subqueries over
+> `last_read_message_id`, which CLAUDE.md names as the single source of truth. A counter
+> column would be faster and would eventually be wrong: every path that writes a message
+> would have to remember to bump it, and the one that forgets produces a badge nobody can
+> clear. Both counts cover the channel view only — top-level messages and echoed replies —
+> because the cursor marks a position in the *channel*, so counting what it cannot advance
+> past would make a badge that can never be cleared. A reply living only inside a thread
+> does not badge its channel; Phase 6's threads view is where that belongs.
+>
+> **Nothing viewer-specific goes on a broadcast.** `unread.changed` carries a channel id
+> and no numbers, because the numbers differ per person; the client refetches. The same
+> reasoning removed `mine` from a reaction back in Phase 4 and keeps mention highlighting
+> a client-side decision — the same message shows a plain mention of somebody else and a
+> marked one of you, from one payload.
+>
+> **Mute means "I am not reading this room", not "do not contact me".** The rule lives in
+> one pure function (`notifications/decide.ts`) so it can be asserted without a database,
+> a socket or a push service: mute silences `message` and nothing else, a mention or a DM
+> gets through, and a mention pushes even to somebody watching. `@here` resolves against
+> who is online at the moment of sending, which is why presence is an input to that
+> decision rather than something looked up later.
+>
+> Presence lives in memory behind `PresenceStore`, as §2 says it should — it is not a
+> cache of anything durable, and presence that outlived the process would be a lie the
+> moment it restarted. Going offline has two paths: a tab that closes cleanly is dropped
+> at once, and a connection that stops without saying so waits for the socket heartbeat to
+> go unanswered (~45s, the same bound Phase 3 documented). Both are inside the TTL window;
+> which one a browser gives you is not ours to choose, and the e2e allows for the slower.
+>
+> Additions this section did not name: `mentions` are stored rather than re-parsed on read,
+> because a mention is a fact about the moment it was written — `@here` meant whoever was
+> online then, and re-parsing an old message would quietly change who it had notified; an
+> edit recomputes them, so adding a name notifies and removing one stops counting.
+> `GET /api/directory` exists because presence, mention highlighting and starting a DM all
+> need to name people. And `BackgroundTasks` now tracks the work that outlives a request
+> (unfurls, pushes) so a shutdown drains it instead of killing a half-written row — which
+> also made the notification tests deterministic without reaching past the route.
+>
+> Deviations: the roadmap's `channel_members.notification_pref` is absent. `muted_at`
+> already answers the only question this phase asks, and two columns describing one
+> preference is the same drift problem that keeps unread state on one column. The web-push
+> *delivery* is asserted against a recording sender rather than in a browser: a browser can
+> only receive a real push from a real push service, so there is nothing for Playwright to
+> observe — the e2e asserts the badge, and the integration test asserts the same decision
+> that produces the push.
+>
+> One thing the tunnel showed: Phase 5 made every page load do more (directory, presence,
+> a read cursor), and a quick tunnel is a single connection to Cloudflare. The tunnel run
+> now uses fewer workers and stretches the timeouts that are about *what* the app does,
+> while the ones that are about *how fast* — sub-second fan-out, the idle-socket window —
+> keep their own numbers, since those are the reason for running there at all.
+
 ### Phase 6 — Search & personalisation
 Postgres FTS across messages and file names, filters (`in:`, `from:`, `before:`, `after:`), pins, bookmarks, saved items, per-channel drafts.
 **Done when:** search over ~100k seeded messages returns in under 300ms with filters applied.

@@ -18,6 +18,8 @@ function summarise(nodes: Inline[]): string {
           return `<s>${summarise(node.children)}</s>`
         case 'link':
           return `<a ${node.href}>${summarise(node.children)}</a>`
+        case 'mention':
+          return `<@${node.handle}>`
       }
     })
     .join('')
@@ -192,5 +194,40 @@ describe('blocks', () => {
     )
 
     expect(blocks.map((b) => b.kind)).toEqual(['paragraph', 'list', 'quote', 'code'])
+  })
+})
+
+/**
+ * Mentions use the pattern from packages/shared, so what the renderer highlights is
+ * exactly what the server stored as a notification.
+ */
+describe('mentions', () => {
+  it('recognises a handle and the two special names', () => {
+    expect(inline('@ada')).toBe('<@ada>')
+    expect(inline('hello @channel')).toBe('hello <@channel>')
+    expect(inline('@here now')).toBe('<@here> now')
+  })
+
+  it('leaves sentence punctuation out of the handle', () => {
+    expect(inline('thanks @ada.')).toBe('thanks <@ada>.')
+    expect(inline('@ada, @grace')).toBe('<@ada>, <@grace>')
+    expect(inline('@dev-admin here')).toBe('<@dev-admin> here')
+  })
+
+  /** Same rule as the parser in shared: an email address is not a mention. */
+  it('is not fooled by an email address', () => {
+    expect(inline('someone@example.com')).toBe('someone@example.com')
+  })
+
+  it('does not find one inside code', () => {
+    expect(inline('`@here`')).toBe('<code>@here</code>')
+  })
+
+  it('leaves a bare @ alone', () => {
+    expect(inline('@ and @a')).toBe('@ and @a')
+  })
+
+  it('finds one inside other formatting', () => {
+    expect(inline('**@ada**')).toBe('<b><@ada></b>')
   })
 })

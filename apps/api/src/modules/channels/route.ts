@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify'
 import {
   addChannelMemberRequestSchema,
   createChannelRequestSchema,
+  markReadRequestSchema,
+  setMutedRequestSchema,
   updateChannelRequestSchema,
   type ChannelListResponse,
   type ChannelResponse,
@@ -17,6 +19,8 @@ import {
   leaveChannel,
   listChannels,
   listMembers,
+  markRead,
+  setMuted,
   updateChannel,
 } from './service.js'
 import type { Viewer } from './policy.js'
@@ -75,6 +79,34 @@ export function channelRoutes(app: FastifyInstance): void {
   app.post<Ref>('/api/channels/:ref/leave', authed, async (req, reply) => {
     await leaveChannel(app.db, app.bus, viewerOf(currentUser(req)), req.params.ref)
     return reply.status(204).send()
+  })
+
+  /**
+   * Moves the read cursor. The only write anywhere that changes an unread count, because
+   * the counts are derived from this one column and never stored.
+   */
+  app.post<Ref>('/api/channels/:ref/read', authed, async (req): Promise<ChannelResponse> => {
+    const body = parseBody(markReadRequestSchema, req.body)
+    const channel = await markRead(
+      app.db,
+      app.bus,
+      viewerOf(currentUser(req)),
+      req.params.ref,
+      body.messageId,
+    )
+    return { channel }
+  })
+
+  app.post<Ref>('/api/channels/:ref/mute', authed, async (req): Promise<ChannelResponse> => {
+    const body = parseBody(setMutedRequestSchema, req.body)
+    const channel = await setMuted(
+      app.db,
+      app.bus,
+      viewerOf(currentUser(req)),
+      req.params.ref,
+      body.muted,
+    )
+    return { channel }
   })
 
   app.get<Ref>('/api/channels/:ref/members', authed, async (req) => {

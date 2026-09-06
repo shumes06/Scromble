@@ -21,6 +21,16 @@ const envSchema = z.object({
 
   /** Where the Storage interface's local implementation keeps files. */
   UPLOAD_DIR: z.string().default('./uploads'),
+
+  /**
+   * Web Push. Both optional: without them push is simply off, which is better than
+   * refusing to start a chat app over a feature nobody has asked for yet. Generate a
+   * pair with `pnpm --filter @scromble/api exec web-push generate-vapid-keys`.
+   */
+  VAPID_PUBLIC_KEY: z.string().min(1).optional(),
+  VAPID_PRIVATE_KEY: z.string().min(1).optional(),
+  /** Identifies this deployment to the push service if a message bounces. */
+  VAPID_SUBJECT: z.string().default('mailto:admin@example.com'),
 })
 
 export type Env = z.infer<typeof envSchema> & { APP_SECRET: string }

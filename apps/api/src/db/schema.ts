@@ -180,10 +180,24 @@ export const channels = pgTable(
       .notNull()
       .references(() => users.id),
     seqCounter: bigint('seq_counter', { mode: 'number' }).notNull().default(0),
+    /**
+     * A DM's canonical identity: its member ids, sorted and joined. Null for named
+     * channels.
+     *
+     * Opening a conversation with the same people twice has to land in the same place,
+     * and "the same people" is the only thing that identifies a DM — it has no name to
+     * collide on. The unique index turns find-or-create into one insert, which is what
+     * makes two clients opening the same DM at once land together rather than making
+     * two conversations that each hold half the history.
+     */
+    dmKey: text('dm_key'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
   },
-  (t) => [uniqueIndex('channels_slug_lower_idx').on(sql`lower(${t.slug})`)],
+  (t) => [
+    uniqueIndex('channels_slug_lower_idx').on(sql`lower(${t.slug})`),
+    uniqueIndex('channels_dm_key_idx').on(t.dmKey),
+  ],
 )
 
 /**
@@ -252,6 +266,18 @@ export const channelMembers = pgTable(
     role: channelMemberRole('role').notNull().default('member'),
     joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
     lastReadMessageId: uuid('last_read_message_id').references(() => messages.id),
+    /**
+     * Muting suppresses notifications for ordinary messages and nothing else. A mention
+     * still badges and still pushes — that is the whole distinction between "I am not
+     * reading this room" and "do not contact me", and the roadmap's acceptance criterion
+     * is exactly that a mention pierces a mute.
+     *
+     * The roadmap's data model also names `notification_pref`. It is deliberately absent:
+     * a timestamp already answers the only question this phase asks, and two columns
+     * describing one preference is the same drift problem that keeps unread state on one
+     * column. Phase 9 can add finer control when something actually needs it.
+     */
+    mutedAt: timestamp('muted_at', { withTimezone: true }),
   },
   (t) => [
     primaryKey({ columns: [t.channelId, t.userId] }),
@@ -365,3 +391,66 @@ export type AttachmentRow = typeof attachments.$inferSelect
 export type ReactionRow = typeof reactions.$inferSelect
 export type CustomEmojiRow = typeof customEmoji.$inferSelect
 export type MessageUnfurlRow = typeof messageUnfurls.$inferSelect
+
+
+// --- Phase 5: DMs, presence, notifications -----------------------------------
+
+export const mentionKind = pgEnum('mention_kind', ['user', 'channel', 'here'])
+
+/**
+ * Parsed out of the body at send time and stored, rather than re-derived on every read.
+ *
+ * The reason is that a mention is a fact about the moment it was written: `@here` meant
+ * whoever was online then, and a handle that has since been renamed still mentioned the
+ * person it named. Re-parsing an old message would quietly change who it had notified.
+ *
+ * `user_id` is null for `@channel` and `@here`, whose recipients are the channel's
+ * members — resolved when the notification goes out, not stored one row per person.
+ */
+export const mentions = pgTable(
+  'mentions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => messages.id),
+    userId: uuid('user_id').references(() => users.id),
+    kind: mentionKind('kind').notNull(),
+  },
+  (t) => [
+    index('mentions_message_idx').on(t.messageId),
+    index('mentions_user_idx').on(t.userId),
+    // One mention of a given person per message, however many times they were named.
+    uniqueIndex('mentions_unique_idx').on(
+      t.messageId,
+      t.kind,
+      sql`coalesce(${t.userId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+    ),
+  ],
+)
+
+/**
+ * One row per browser that asked to be notified. The endpoint is the identity — a
+ * browser that re-subscribes gets the same row back rather than a second one.
+ *
+ * Deleted rather than soft-deleted when the push service says the endpoint is gone:
+ * this is not history, it is a live address that has stopped existing.
+ */
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    endpoint: text('endpoint').notNull().unique(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('push_subscriptions_user_idx').on(t.userId)],
+)
+
+export type MentionRow = typeof mentions.$inferSelect
+export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect
